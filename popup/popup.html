@@ -4,73 +4,127 @@
     <meta charset="UTF-8">
     <title>Extension Settings</title>
     <style>
+        :root {
+            /* Catppuccin Mocha × Material Design 3 Color Roles */
+            --md-sys-color-surface-container-lowest: #11111b;
+            --md-sys-color-surface-container-low: #181825;
+            --md-sys-color-surface: #1e1e2e;
+            --md-sys-color-surface-container: #313244;
+            --md-sys-color-surface-container-high: #45475a;
+            --md-sys-color-outline: #585b70;
+            --md-sys-color-outline-variant: #45475a;
+            --md-sys-color-on-surface: #cdd6f4;
+            --md-sys-color-on-surface-variant: #a6adc8;
+
+            --md-sys-color-primary: #cba6f7;
+            --md-sys-color-primary-hover: #d8bbfa;
+            --md-sys-color-on-primary: #11111b;
+            --md-sys-color-primary-container: #3b2d54;
+            --md-sys-color-on-primary-container: #ebd8ff;
+
+            --md-sys-color-secondary: #b4befe;
+            --md-sys-color-secondary-container: #2f3352;
+
+            --md-sys-color-tertiary: #74c7ec;
+            --md-sys-color-tertiary-container: #1e3a4c;
+
+            --md-sys-color-error: #f38ba8;
+            --md-sys-color-error-container: #4a2232;
+            --md-sys-color-success: #a6e3a1;
+
+            --font-sans: Inter, "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+            --radius-sm: 8px;
+            --radius-md: 10px;
+            --radius-lg: 12px;
+            --radius-pill: 9999px;
+        }
+
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
         html, body {
             width: 440px;
             height: 520px;
             margin: 0;
             padding: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 18px;
             overflow: hidden;
-            background-color: #f8f9fa;
-            color: #333;
+            background-color: var(--md-sys-color-surface);
+            color: var(--md-sys-color-on-surface);
             user-select: none;
             display: flex;
             flex-direction: column;
+            color-scheme: dark;
         }
 
+        /* --- M3 Top Tab Bar (Mocha Mantle) --- */
         .tabs-header {
             display: flex;
-            background: #edf2f7;
-            border-bottom: 1px solid #cbd5e0;
-            padding: 6px 12px 0 12px;
-            gap: 6px;
+            background: var(--md-sys-color-surface-container-low);
+            border-bottom: 1px solid var(--md-sys-color-outline-variant);
+            padding: 0 12px;
+            gap: 4px;
             flex-shrink: 0;
         }
 
         .tab-btn {
+            position: relative;
             background: transparent;
-            border: 1px solid transparent;
-            border-bottom: 2px solid transparent;
-            border-radius: 6px 6px 0 0;
-            padding: 7px 14px;
+            border: none;
+            border-radius: 0;
+            padding: 11px 14px;
             font-size: 13px;
             font-weight: 500;
-            color: #4a5568;
+            color: var(--md-sys-color-on-surface-variant);
             cursor: pointer;
-            transition: all 0.15s ease;
+            transition: color 0.15s ease, background-color 0.15s ease;
         }
 
         .tab-btn:hover {
-            color: #2b6cb0;
-            background: rgba(255, 255, 255, 0.6);
+            color: var(--md-sys-color-on-surface);
+            background: rgba(203, 166, 247, 0.06);
         }
 
         .tab-btn.active {
-            color: #2b6cb0;
-            background: white;
-            border-color: #cbd5e0 #cbd5e0 transparent #cbd5e0;
-            border-bottom: 2px solid #3182ce;
+            color: var(--md-sys-color-primary);
             font-weight: 600;
+            background: transparent;
+        }
+
+        .tab-btn.active::after {
+            content: "";
+            position: absolute;
+            left: 10px;
+            right: 10px;
+            bottom: 0;
+            height: 3px;
+            border-radius: 3px 3px 0 0;
+            background-color: var(--md-sys-color-primary);
         }
 
         .section-container {
             display: none;
             flex-direction: column;
             flex-grow: 1;
-            height: calc(100% - 37px);
+            min-height: 0;
             overflow: hidden;
         }
 
         .section-container.active {
             display: flex;
         }
-        
+
         .view {
             display: none;
             flex-direction: column;
             height: 100%;
             width: 100%;
-            box-sizing: border-box;
+            min-height: 0;
         }
 
         .view.active {
@@ -79,8 +133,8 @@
 
         .toolbar {
             flex-shrink: 0;
-            background-color: white;
-            border-bottom: 1px solid #eee;
+            background-color: var(--md-sys-color-surface);
+            border-bottom: 1px solid var(--md-sys-color-outline-variant);
             padding: 12px 16px;
             display: flex;
             justify-content: space-between;
@@ -91,59 +145,72 @@
             margin: 0;
             font-size: 15px;
             font-weight: 600;
+            line-height: 20px;
+            color: var(--md-sys-color-on-surface);
         }
 
         .content {
             flex-grow: 1;
             overflow-y: auto;
-            padding: 16px;
+            min-height: 0;
+            padding: 14px 16px;
         }
 
-        /* Scrollbar styling */
+        /* Custom Dark Scrollbar */
         ::-webkit-scrollbar {
-            width: 8px;
+            width: 6px;
         }
         ::-webkit-scrollbar-track {
-            background: #f1f1f1; 
+            background: transparent;
         }
         ::-webkit-scrollbar-thumb {
-            background: #ccc; 
-            border-radius: 4px;
+            background: var(--md-sys-color-surface-container-high);
+            border-radius: var(--radius-pill);
         }
         ::-webkit-scrollbar-thumb:hover {
-            background: #999; 
+            background: var(--md-sys-color-outline);
+        }
+        * {
+            scrollbar-width: thin;
+            scrollbar-color: var(--md-sys-color-surface-container-high) transparent;
         }
 
-        /* List View Elements */
+        /* --- List View Cards (M3 Tonal Surface0) --- */
         .item-list {
             list-style: none;
             padding: 0;
             margin: 0;
             display: flex;
             flex-direction: column;
-            gap: 12px;
+            gap: 10px;
         }
 
         .card-item {
-            background: white;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
+            background: var(--md-sys-color-surface-container);
+            border: 1px solid transparent;
+            border-radius: var(--radius-lg);
             padding: 12px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+            gap: 12px;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+
+        .card-item:hover {
+            background: var(--md-sys-color-surface-container-high);
         }
 
         .card-info {
             min-width: 0;
             flex-grow: 1;
-            padding-right: 12px;
         }
 
         .card-title {
             font-weight: 600;
-            font-size: 13px;
+            font-size: 14px;
+            line-height: 20px;
+            color: var(--md-sys-color-on-surface);
             margin-bottom: 4px;
             white-space: nowrap;
             overflow: hidden;
@@ -151,22 +218,33 @@
         }
 
         .card-meta {
+            font-family: var(--font-mono);
             font-size: 11px;
-            color: #666;
+            line-height: 16px;
+            color: var(--md-sys-color-on-surface-variant);
             word-break: break-all;
-            margin-bottom: 2px;
+            margin-bottom: 4px;
         }
 
         .card-tag {
-            font-size: 10px;
-            color: #4a5568;
-            background-color: #edf2f7;
-            padding: 2px 6px;
-            border-radius: 3px;
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--md-sys-color-tertiary);
+            background-color: var(--md-sys-color-tertiary-container);
+            padding: 2px 8px;
+            border-radius: var(--radius-pill);
             display: inline-block;
             margin-top: 4px;
-            font-family: monospace;
+            margin-right: 6px;
+            font-family: var(--font-mono);
             word-break: break-all;
+        }
+
+        .card-shortcut {
+            background-color: var(--md-sys-color-surface-container-low);
+            color: var(--md-sys-color-primary);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            font-weight: 600;
         }
 
         .actions {
@@ -175,7 +253,7 @@
             flex-shrink: 0;
         }
 
-        /* Forms */
+        /* --- Forms (Recessed M3) --- */
         .form-container {
             display: flex;
             flex-direction: column;
@@ -185,98 +263,156 @@
         .form-group {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 5px;
         }
 
         .form-group label {
-            font-weight: 600;
+            font-weight: 500;
             font-size: 12px;
-            color: #4a5568;
+            line-height: 16px;
+            letter-spacing: 0.02em;
+            color: var(--md-sys-color-on-surface-variant);
         }
 
         .form-group input {
             width: 100%;
-            padding: 7px 9px;
-            box-sizing: border-box;
-            border: 1px solid #cbd5e0;
-            border-radius: 4px;
-            font-size: 12px;
+            padding: 8px 10px;
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-radius: var(--radius-md);
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 18px;
             outline: none;
-            background-color: white;
+            background-color: var(--md-sys-color-surface-container-low);
+            color: var(--md-sys-color-on-surface);
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+
+        .form-group input::placeholder {
+            color: var(--md-sys-color-on-surface-variant);
+            opacity: 0.7;
         }
 
         .form-group input:focus {
-            border-color: #3182ce;
-            box-shadow: 0 0 0 1px #3182ce;
+            border-color: var(--md-sys-color-primary);
+            box-shadow: 0 0 0 1px var(--md-sys-color-primary);
+        }
+
+        #engineUrl,
+        #engineRegex,
+        #engineReplacement,
+        #engineShortcut,
+        #rulePattern,
+        #ruleRegex,
+        #ruleReplacement,
+        #ruleTestUrl {
+            font-family: var(--font-mono);
+            font-size: 12px;
+        }
+
+        .shortcut-input-row {
+            display: flex;
+            gap: 6px;
+        }
+
+        .shortcut-input-row input {
+            cursor: pointer;
+            background-color: var(--md-sys-color-surface-container-lowest);
+            color: var(--md-sys-color-primary);
         }
 
         .preview-box {
-            background-color: #f7fafc;
-            border: 1px dashed #cbd5e0;
-            border-radius: 6px;
-            padding: 10px;
-            margin-top: 4px;
+            background-color: var(--md-sys-color-surface-container);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-left: 3px solid var(--md-sys-color-success);
+            border-radius: var(--radius-lg);
+            padding: 10px 12px;
+            margin-top: 2px;
         }
 
         .preview-label {
             font-size: 11px;
-            font-weight: 600;
-            color: #718096;
+            font-weight: 500;
+            letter-spacing: 0.02em;
+            color: var(--md-sys-color-on-surface-variant);
             margin-bottom: 4px;
         }
 
         .preview-value {
-            font-size: 12px;
-            font-family: monospace;
-            color: #2b6cb0;
+            font-size: 13px;
+            font-weight: 600;
+            font-family: var(--font-mono);
+            color: var(--md-sys-color-on-surface-variant);
             word-break: break-all;
-            min-height: 16px;
+            min-height: 18px;
         }
 
-        /* Buttons */
+        /* --- M3 Buttons --- */
         button {
             padding: 6px 12px;
-            border: 1px solid #cbd5e0;
-            border-radius: 4px;
-            background-color: white;
+            border: 1px solid transparent;
+            border-radius: var(--radius-md);
+            background-color: var(--md-sys-color-surface-container-low);
+            color: var(--md-sys-color-on-surface);
+            font-family: var(--font-sans);
             cursor: pointer;
             font-size: 12px;
             font-weight: 500;
-            transition: all 0.2s;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
             white-space: nowrap;
         }
 
         button:hover {
-            background-color: #f7fafc;
-            border-color: #a0aec0;
+            background-color: var(--md-sys-color-surface-container-high);
+        }
+
+        button:focus-visible {
+            outline: 2px solid var(--md-sys-color-primary);
+            outline-offset: 1px;
         }
 
         .btn-primary {
-            background-color: #3182ce;
-            color: white;
-            border-color: #3182ce;
+            background-color: var(--md-sys-color-primary);
+            color: var(--md-sys-color-on-primary);
+            font-weight: 600;
         }
 
         .btn-primary:hover {
-            background-color: #2b6cb0;
-            border-color: #2b6cb0;
+            background-color: var(--md-sys-color-primary-hover);
+        }
+
+        .btn-ghost {
+            background-color: transparent;
+            color: var(--md-sys-color-on-surface-variant);
+        }
+
+        .btn-ghost:hover {
+            background-color: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
         }
 
         .btn-danger {
-            color: #e53e3e;
-            border-color: #fed7d7;
+            background-color: var(--md-sys-color-error-container);
+            color: var(--md-sys-color-error);
+            border-color: rgba(243, 139, 168, 0.25);
         }
 
         .btn-danger:hover {
-            background-color: #fff5f5;
-            border-color: #e53e3e;
+            background-color: #5c2a3e;
+            border-color: var(--md-sys-color-error);
+        }
+
+        .btn-compact {
+            padding: 6px 10px;
+            font-size: 11px;
+            background-color: var(--md-sys-color-surface-container);
         }
 
         .view-footer {
             flex-shrink: 0;
             padding: 12px 16px;
-            border-top: 1px solid #eee;
-            background-color: white;
+            border-top: 1px solid var(--md-sys-color-outline-variant);
+            background-color: var(--md-sys-color-surface-container-low);
             display: flex;
             justify-content: flex-end;
             gap: 8px;
@@ -284,30 +420,31 @@
 
         .empty-state {
             text-align: center;
-            color: #718096;
-            margin-top: 40px;
+            color: var(--md-sys-color-on-surface-variant);
+            margin-top: 48px;
             font-size: 13px;
+            line-height: 20px;
         }
     </style>
 </head>
 <body>
     <div class="tabs-header">
-        <button id="tabShortcutsBtn" class="tab-btn active">Search Shortcuts</button>
+        <button id="tabShortcutsBtn" class="tab-btn active">Search Engines</button>
         <button id="tabRulesBtn" class="tab-btn">Identifier Rules</button>
     </div>
 
-    <!-- Section: Search Shortcuts -->
+    <!-- Section: Search Engines -->
     <div id="shortcutsSection" class="section-container active">
         <!-- List View -->
         <div id="listView" class="view active">
             <div class="toolbar">
-                <h3>Search Shortcuts</h3>
-                <button id="addBtn" class="btn-primary">Add New</button>
+                <h3>Search Engines</h3>
+                <button id="addBtn" class="btn-primary">+ Add New</button>
             </div>
             <div class="content">
                 <ul id="shortcutsList" class="item-list"></ul>
                 <div id="emptyState" class="empty-state" style="display: none;">
-                    No search shortcuts configured. Click "Add New" to get started.
+                    No search engines configured. Click "+ Add New" to get started.
                 </div>
             </div>
         </div>
@@ -315,14 +452,14 @@
         <!-- Form View (Add/Edit) -->
         <div id="formView" class="view">
             <div class="toolbar">
-                <h3 id="formTitle">Add Search Shortcut</h3>
+                <h3 id="formTitle">Add Search Engine</h3>
             </div>
             <div class="content">
                 <div class="form-container">
                     <input type="hidden" id="engineId">
                     <div class="form-group">
-                        <label for="engineTitle">Shortcut Title</label>
-                        <input type="text" id="engineTitle" placeholder="Shortcut title" required>
+                        <label for="engineTitle">Title</label>
+                        <input type="text" id="engineTitle" placeholder="Search engine title" required>
                     </div>
                     <div class="form-group">
                         <label for="engineUrl">URL Template (use {id} or {query} placeholder)</label>
@@ -338,15 +475,15 @@
                     </div>
                     <div class="form-group">
                         <label for="engineShortcut">Keyboard Shortcut (Optional, e.g. Alt+M, Ctrl+Shift+S)</label>
-                        <div style="display: flex; gap: 6px;">
-                            <input type="text" id="engineShortcut" placeholder="Focus and press shortcut keys..." readonly style="cursor: pointer; background-color: #f7fafc;">
-                            <button type="button" id="clearShortcutBtn" style="padding: 4px 8px; font-size: 11px;">Clear</button>
+                        <div class="shortcut-input-row">
+                            <input type="text" id="engineShortcut" placeholder="Focus and press shortcut keys..." readonly>
+                            <button type="button" id="clearShortcutBtn" class="btn-compact">Clear</button>
                         </div>
                     </div>
                 </div>
             </div>
             <div class="view-footer">
-                <button id="cancelBtn">Cancel</button>
+                <button id="cancelBtn" class="btn-ghost">Cancel</button>
                 <button id="saveBtn" class="btn-primary">Save</button>
             </div>
         </div>
@@ -358,12 +495,12 @@
         <div id="ruleListView" class="view active">
             <div class="toolbar">
                 <h3>URL Identifier Rules</h3>
-                <button id="ruleAddBtn" class="btn-primary">Add Rule</button>
+                <button id="ruleAddBtn" class="btn-primary">+ Add Rule</button>
             </div>
             <div class="content">
                 <ul id="ruleList" class="item-list"></ul>
                 <div id="ruleEmptyState" class="empty-state" style="display: none;">
-                    No identifier rules configured. Click "Add Rule" to get started.
+                    No identifier rules configured. Click "+ Add Rule" to get started.
                 </div>
             </div>
         </div>
@@ -397,13 +534,13 @@
                         <input type="url" id="ruleTestUrl" placeholder="Paste a sample URL to test extraction...">
                     </div>
                     <div class="preview-box">
-                        <div class="preview-label">Extracted Identifier Preview:</div>
+                        <div class="preview-label">Extracted Identifier Preview</div>
                         <div id="ruleTestPreview" class="preview-value">(Enter matching URL to test)</div>
                     </div>
                 </div>
             </div>
             <div class="view-footer">
-                <button id="ruleCancelBtn">Cancel</button>
+                <button id="ruleCancelBtn" class="btn-ghost">Cancel</button>
                 <button id="ruleSaveBtn" class="btn-primary">Save Rule</button>
             </div>
         </div>

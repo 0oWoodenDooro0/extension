@@ -428,7 +428,7 @@ describe('Collection Item Card Tag Rendering (Ticket #14)', () => {
       assert.match(ruleBody, /overflow\s*:\s*hidden/i, 'Must have overflow: hidden');
       assert.match(ruleBody, /text-overflow\s*:\s*ellipsis/i, 'Must have text-overflow: ellipsis');
       assert.match(ruleBody, /font-size\s*:\s*0\.85em/i, 'Must have font-size: 0.85em');
-      assert.match(ruleBody, /color\s*:\s*(#666|#777)/i, 'Must have gray color (#666 or #777)');
+      assert.match(ruleBody, /color\s*:\s*(var\(--md-sys-color-on-surface-variant\)|#a6adc8|#666|#777)/i, 'Must have muted secondary color token');
     });
   });
 });
