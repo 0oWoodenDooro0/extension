@@ -218,13 +218,13 @@ export function initCloudSyncView({
     }
 
     if (status === SYNC_STATUS.SYNCING) {
-      syncStatusText.innerHTML = `<span style="color: #2563eb;">● Syncing... (${detail || ''})</span>`;
+      syncStatusText.innerHTML = `<span style="color: var(--md-sys-color-secondary);">● Syncing... (${detail || ''})</span>`;
     } else if (status === SYNC_STATUS.SUCCESS) {
-      syncStatusText.innerHTML = `<span style="color: #16a34a;">● In sync (Last: ${timeStr})</span>`;
+      syncStatusText.innerHTML = `<span style="color: var(--md-sys-color-success);">● In sync (Last: ${timeStr})</span>`;
     } else if (status === SYNC_STATUS.ERROR) {
-      syncStatusText.innerHTML = `<span style="color: #dc2626;">● Sync Error (${detail || 'Check network'})</span>`;
+      syncStatusText.innerHTML = `<span style="color: var(--md-sys-color-error);">● Sync Error (${detail || 'Check network'})</span>`;
     } else {
-      syncStatusText.innerHTML = `<span style="color: #64748b;">● Idle (Last: ${timeStr})</span>`;
+      syncStatusText.innerHTML = `<span style="color: var(--md-sys-color-on-surface-variant);">● Idle (Last: ${timeStr})</span>`;
     }
   }
 

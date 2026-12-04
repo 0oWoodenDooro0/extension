@@ -112,9 +112,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
             if (engine.shortcut) {
                 const shortcutMeta = document.createElement("div");
-                shortcutMeta.className = "card-tag";
-                shortcutMeta.style.backgroundColor = "#e2e8f0";
-                shortcutMeta.style.fontWeight = "600";
+                shortcutMeta.className = "card-tag card-shortcut";
                 shortcutMeta.textContent = `⌨️ ${engine.shortcut}`;
                 info.appendChild(shortcutMeta);
             }
@@ -335,13 +333,13 @@ document.addEventListener("DOMContentLoaded", async () => {
 
         if (!testUrl) {
             ruleTestPreview.textContent = "(Enter matching URL to test)";
-            ruleTestPreview.style.color = "#718096";
+            ruleTestPreview.style.color = "var(--md-sys-color-on-surface-variant)";
             return;
         }
 
         if (!pattern || !regexStr) {
             ruleTestPreview.textContent = "(Enter URL Pattern and Regex to preview)";
-            ruleTestPreview.style.color = "#718096";
+            ruleTestPreview.style.color = "var(--md-sys-color-on-surface-variant)";
             return;
         }
 
@@ -355,14 +353,14 @@ document.addEventListener("DOMContentLoaded", async () => {
             const extracted = extractIdentifierFromUrl(testUrl, [tempRule]);
             if (extracted) {
                 ruleTestPreview.textContent = `✓ Extracted: "${extracted}"`;
-                ruleTestPreview.style.color = "#2b6cb0";
+                ruleTestPreview.style.color = "var(--md-sys-color-success)";
             } else {
                 ruleTestPreview.textContent = "✗ No match for this URL";
-                ruleTestPreview.style.color = "#e53e3e";
+                ruleTestPreview.style.color = "var(--md-sys-color-error)";
             }
         } catch (err) {
             ruleTestPreview.textContent = `Error: ${err.message}`;
-            ruleTestPreview.style.color = "#e53e3e";
+            ruleTestPreview.style.color = "var(--md-sys-color-error)";
         }
     }
 

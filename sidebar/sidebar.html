@@ -5,81 +5,154 @@
     <title>Collections</title>
     <style>
         :root {
-            --list-padding: 10px;
+            /* Catppuccin Mocha × Material Design 3 Color Roles */
+            --md-sys-color-surface-container-lowest: #11111b;
+            --md-sys-color-surface-container-low: #181825;
+            --md-sys-color-surface: #1e1e2e;
+            --md-sys-color-surface-container: #313244;
+            --md-sys-color-surface-container-high: #45475a;
+            --md-sys-color-outline: #585b70;
+            --md-sys-color-outline-variant: #45475a;
+            --md-sys-color-on-surface: #cdd6f4;
+            --md-sys-color-on-surface-variant: #a6adc8;
+            --md-sys-color-on-surface-subtle: #bac2de;
+
+            --md-sys-color-primary: #cba6f7;
+            --md-sys-color-primary-hover: #d8bbfa;
+            --md-sys-color-on-primary: #11111b;
+            --md-sys-color-primary-container: #3b2d54;
+            --md-sys-color-on-primary-container: #ebd8ff;
+
+            --md-sys-color-secondary: #b4befe;
+            --md-sys-color-secondary-container: #2f3352;
+            --md-sys-color-on-secondary-container: #b4befe;
+
+            --md-sys-color-tertiary: #74c7ec;
+            --md-sys-color-tertiary-container: #1e3a4c;
+            --md-sys-color-on-tertiary-container: #74c7ec;
+
+            --md-sys-color-error: #f38ba8;
+            --md-sys-color-error-container: #4a2232;
+            --md-sys-color-success: #a6e3a1;
+            --md-sys-color-warning: #f9e2af;
+            --md-sys-color-warning-container: #3b3526;
+
+            --font-sans: Inter, "Noto Sans TC", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+            --radius-sm: 8px;
+            --radius-md: 10px;
+            --radius-lg: 12px;
+            --radius-xl: 16px;
+            --radius-pill: 9999px;
+
+            --list-padding: 12px;
         }
 
-        /* 1. 鎖定最外層，禁止 Body 捲動 */
+        /* 1. Lock viewport height; inner containers scroll */
         html, body {
-            height: 100vh; /* 強制視窗高度 */
+            height: 100vh;
             margin: 0;
             padding: 0;
-            overflow: hidden; /* 隱藏 Body 的捲軸 */
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 18px;
+            background-color: var(--md-sys-color-surface);
+            color: var(--md-sys-color-on-surface);
             user-select: none;
+            color-scheme: dark;
         }
 
-        /* 2. 視圖容器：佔滿 100% 高度，使用上下排列的 Flex */
+        *, *::before, *::after {
+            box-sizing: border-box;
+        }
+
+        /* 2. View container */
         .view {
-            display: none; /* JS 會切換 display */
+            display: none;
             flex-direction: column;
-            height: 100%; /* 繼承 Body 的高度 */
+            height: 100%;
             width: 100%;
-            overflow: hidden; /* 確保 View 本身不捲動 */
+            overflow: hidden;
+            background-color: var(--md-sys-color-surface);
         }
 
-        /* 3. 工具列：固定高度，不可壓縮 */
+        /* 3. Sticky Toolbar (Mocha Mantle) */
         .toolbar {
             flex-shrink: 0;
-            background-color: white;
-            border-bottom: 1px solid #eee;
-            padding: 10px;
+            background-color: var(--md-sys-color-surface-container-low);
+            border-bottom: 1px solid var(--md-sys-color-outline-variant);
+            padding: 12px;
             z-index: 10;
         }
 
-        /* 4. 清單區域：自動填滿剩餘空間，並產生自己的捲軸 */
+        .toolbar h3 {
+            margin: 0;
+            font-size: 16px;
+            font-weight: 600;
+            line-height: 22px;
+            letter-spacing: -0.01em;
+            color: var(--md-sys-color-on-surface);
+        }
+
+        /* 4. Scrollable list & form containers */
         .list, .form-container {
             flex-grow: 1;
-            overflow-y: auto; /* 捲軸出現在這裡 */
-            min-height: 0;    /* [關鍵] 允許 Flex 子元素縮小，這能修復捲軸綁定問題 */
+            overflow-y: auto;
+            min-height: 0;
             padding: var(--list-padding);
             margin: 0;
         }
 
-        /* 美化捲軸 (Chrome/Safari/New Edge) */
+        .list {
+            list-style: none;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+
+        /* Custom Dark Scrollbars */
         ::-webkit-scrollbar {
-            width: 10px;
+            width: 6px;
+            height: 6px;
         }
         ::-webkit-scrollbar-track {
-            background: #f1f1f1; 
+            background: transparent;
         }
         ::-webkit-scrollbar-thumb {
-            background: #ccc; 
-            border-radius: 5px;
+            background: var(--md-sys-color-surface-container-high);
+            border-radius: var(--radius-pill);
         }
         ::-webkit-scrollbar-thumb:hover {
-            background: #999; 
+            background: var(--md-sys-color-outline);
         }
-
-        /* Firefox 捲軸樣式 */
         * {
             scrollbar-width: thin;
-            scrollbar-color: #ccc #f1f1f1;
+            scrollbar-color: var(--md-sys-color-surface-container-high) transparent;
         }
 
-        /* --- 以下為元件樣式 (保持不變) --- */
+        /* --- Collection Item Cards (M3 Tonal Surface0) --- */
         .listItem {
-            padding: 8px;
-            border-bottom: 1px solid #eee;
+            padding: 10px;
+            border-radius: var(--radius-lg);
+            background-color: var(--md-sys-color-surface-container);
+            border: 1px solid transparent;
             cursor: pointer;
             display: flex;
             align-items: center;
             gap: 10px;
+            transition: background-color 0.15s ease, border-color 0.15s ease;
+        }
+        .listItem:hover {
+            background-color: var(--md-sys-color-surface-container-high);
         }
         .listItem > div {
             display: flex;
             flex-direction: column;
             flex-grow: 1;
             min-width: 0;
+            gap: 4px;
         }
         .listItem .item-title {
             display: -webkit-box;
@@ -87,107 +160,195 @@
             -webkit-box-orient: vertical;
             overflow: hidden;
             text-overflow: ellipsis;
-            line-height: 1.4em;
-            max-height: 4.2em;
-            font-weight: 500;
+            font-size: 14px;
+            font-weight: 600;
+            line-height: 20px;
+            max-height: 60px;
+            color: var(--md-sys-color-on-surface);
         }
         .listItem .item-actor {
-            font-size: 0.85em;
-            color: #666;
-            margin-top: 4px;
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--md-sys-color-tertiary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
         .listItem .item-tags {
             font-size: 0.85em;
-            color: #666;
-            margin-top: 4px;
+            color: var(--md-sys-color-on-surface-variant);
+            margin-top: 2px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .listItem .item-tag {
-            display: inline;
+            display: inline-block;
+            padding: 2px 8px;
+            margin-right: 4px;
+            border-radius: var(--radius-pill);
+            background-color: var(--md-sys-color-secondary-container);
+            color: var(--md-sys-color-on-secondary-container);
+            font-size: 11px;
+            font-weight: 500;
+            line-height: 14px;
             cursor: pointer;
-            transition: color 0.15s ease-in-out;
+            transition: background-color 0.15s ease, color 0.15s ease;
         }
         .listItem .item-tag:hover {
-            color: #0284c7;
+            background-color: var(--md-sys-color-primary-container);
+            color: var(--md-sys-color-primary);
             text-decoration: underline;
         }
         .listItem .item-image {
             height: 120px;
             width: auto;
             object-fit: cover;
-            border-radius: 4px;
-            background-color: #f0f0f0;
+            border-radius: var(--radius-sm);
+            background-color: var(--md-sys-color-surface-container-low);
             flex-shrink: 0;
             display: block;
         }
-        .listItem:hover {
-            background-color: #f0f0f0;
-        }
         .listItem.highlighted {
-            background-color: #e0f2fe;
-            outline: 2px solid #0284c7;
+            background-color: var(--md-sys-color-primary-container);
+            border-color: var(--md-sys-color-primary);
+            outline: 2px solid var(--md-sys-color-primary);
             outline-offset: -2px;
             transition: background-color 0.3s ease-in-out, outline 0.3s ease-in-out;
             animation: highlight-pulse 2s ease-in-out;
         }
         @keyframes highlight-pulse {
-            0% { background-color: #bae6fd; }
-            50% { background-color: #e0f2fe; }
-            100% { background-color: #e0f2fe; }
+            0% { background-color: #533c78; }
+            50% { background-color: var(--md-sys-color-primary-container); }
+            100% { background-color: var(--md-sys-color-primary-container); }
         }
 
-        /* Toolbar Buttons */
+        /* --- Toolbar & M3 Buttons --- */
         .button-group-top {
-             display: flex;
-             flex-wrap: wrap;
-             gap: 8px;
-             margin-bottom: 8px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
         }
         .spacer { flex-grow: 1; }
-        
+
         button {
-            padding: 6px 12px;
-            border: 1px solid #ccc;
-            border-radius: 4px;
-            background-color: #f8f8f8;
+            padding: 7px 12px;
+            border: 1px solid transparent;
+            border-radius: var(--radius-md);
+            background-color: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
+            font-family: var(--font-sans);
+            font-size: 13px;
+            font-weight: 500;
+            line-height: 18px;
+            letter-spacing: 0.01em;
             cursor: pointer;
             white-space: nowrap;
+            transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
         }
-        button:hover { background-color: #eee; }
-        .button-danger {
-            background-color: #e53e3e;
-            color: white;
-            border-color: #c53030;
+        button:hover {
+            background-color: var(--md-sys-color-surface-container-high);
         }
-        .button-danger:hover { background-color: #c53030; }
+        button:focus-visible {
+            outline: 2px solid var(--md-sys-color-primary);
+            outline-offset: 1px;
+        }
 
         .button-primary {
-            background-color: #0284c7;
-            color: white;
-            border-color: #0369a1;
+            background-color: var(--md-sys-color-primary);
+            color: var(--md-sys-color-on-primary);
+            font-weight: 600;
         }
         .button-primary:hover {
-            background-color: #0369a1;
+            background-color: var(--md-sys-color-primary-hover);
         }
 
-        /* Inputs */
+        .button-tonal {
+            background-color: var(--md-sys-color-primary-container);
+            color: var(--md-sys-color-on-primary-container);
+        }
+        .button-tonal:hover {
+            background-color: #493868;
+        }
+
+        .button-ghost {
+            background-color: transparent;
+            color: var(--md-sys-color-on-surface-variant);
+        }
+        .button-ghost:hover {
+            background-color: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
+        }
+
+        .button-danger {
+            background-color: var(--md-sys-color-error-container);
+            color: var(--md-sys-color-error);
+            border-color: rgba(243, 139, 168, 0.25);
+        }
+        .button-danger:hover {
+            background-color: #5c2a3e;
+            border-color: var(--md-sys-color-error);
+        }
+
+        /* --- Inputs & Search Bars (Recessed M3) --- */
         .search-container {
             position: relative;
-            margin-bottom: 8px;
+            margin-bottom: 10px;
         }
         .clearable-input-wrapper {
             position: relative;
             flex-grow: 1;
+            min-width: 0;
+        }
+        .actor-filter-row {
+            display: flex;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+        .actor-selected-row {
+            display: none;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 4px;
+            max-height: 64px;
+            overflow-y: auto;
+        }
+        input[type="text"],
+        input[type="url"],
+        input[type="search"] {
+            width: 100%;
+            padding: 8px 10px;
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-radius: var(--radius-md);
+            background-color: var(--md-sys-color-surface-container-low);
+            color: var(--md-sys-color-on-surface);
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 18px;
+            outline: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        input::placeholder {
+            color: var(--md-sys-color-on-surface-variant);
+            opacity: 0.75;
+        }
+        input:focus {
+            border-color: var(--md-sys-color-primary);
+            box-shadow: 0 0 0 1px var(--md-sys-color-primary);
         }
         #itemSearchInput,
         #actorFilterInput {
-            width: 100%;
+            background-color: var(--md-sys-color-surface-container-lowest);
             padding: 6px 24px 6px 8px;
-            box-sizing: border-box;
-            border: 1px solid #ccc;
-            border-radius: 4px;
+        }
+        #itemUrlInput,
+        #itemIdentifierInput,
+        #itemImageUrlInput,
+        #cloudClientIdInput {
+            font-family: var(--font-mono);
+            font-size: 12px;
         }
         #clearSearchButton,
         #clearActorFilterButton {
@@ -196,231 +357,453 @@
             top: 50%;
             transform: translateY(-50%);
             border: none;
-            background: none;
+            background: transparent;
             cursor: pointer;
             font-size: 16px;
-            padding: 0 4px;
-            color: #888;
+            line-height: 1;
+            padding: 2px 5px;
+            border-radius: var(--radius-pill);
+            color: var(--md-sys-color-on-surface-variant);
         }
-        
+        #clearSearchButton:hover,
+        #clearActorFilterButton:hover {
+            background-color: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
+        }
+
+        /* --- M3 Filter Chips (Tags & Actors) --- */
         #tagFilterContainer {
             display: flex;
             flex-wrap: wrap;
             gap: 6px;
-            margin-bottom: 8px;
-            max-height: 60px;
+            margin-bottom: 10px;
+            max-height: 68px;
             overflow-y: auto;
         }
-        
-        .form-group input {
-            width: 100%;
-            padding: 6px;
-            box-sizing: border-box;
-            border-radius: 4px;
-            border: 1px solid #ccc;
-        }
 
-        /* Context Menu */
-        #customContextMenu {
-            position: fixed;
-            z-index: 1000;
-            background-color: white;
-            border: 1px solid #ccc;
-            box-shadow: 2px 2px 5px rgba(0,0,0,0.15);
-            border-radius: 4px;
-            padding: 5px 0;
-        }
-        .context-menu-item {
-            padding: 8px 15px;
-            cursor: pointer;
-        }
-        .context-menu-item:hover { background-color: #f0f0f0; }
-
-        /* Forms */
-        .form-group { margin-bottom: 15px; }
-        .form-group label {
-            display: block;
-            margin-bottom: 5px;
-            font-weight: bold;
-        }
         .tag-selector {
             display: flex;
             flex-wrap: wrap;
-            gap: 8px;
-            padding: 5px;
-            border: 1px solid #ccc;
-            border-radius: 4px;
+            gap: 6px;
+            padding: 10px;
+            background-color: var(--md-sys-color-surface-container-low);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-radius: var(--radius-lg);
             max-height: 150px;
             overflow-y: auto;
         }
+        .tag-selector-compact {
+            min-height: 44px;
+        }
+
         .tag-button {
-            padding: 3px 8px;
-            border: 1px solid #ddd;
-            border-radius: 12px;
+            padding: 4px 10px;
+            border: 1px solid transparent;
+            border-radius: var(--radius-pill);
             cursor: pointer;
-            background-color: #f8f8f8;
-            font-size: 11px;
-            display: flex;
+            background-color: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
+            font-size: 12px;
+            font-weight: 500;
+            line-height: 16px;
+            letter-spacing: 0.02em;
+            display: inline-flex;
             align-items: center;
             gap: 5px;
+        }
+        .tag-button:hover {
+            background-color: var(--md-sys-color-surface-container-high);
         }
         .tag-button.selected {
-            background-color: #007bff;
-            color: white;
-            border-color: #007bff;
+            background-color: var(--md-sys-color-primary-container);
+            color: var(--md-sys-color-on-primary-container);
+            border-color: var(--md-sys-color-primary);
         }
-        
+
         .actor-chip {
-            padding: 4px 8px;
-            background-color: #e0e0e0;
-            border-radius: 16px;
+            padding: 4px 10px;
+            background-color: var(--md-sys-color-tertiary-container);
+            color: var(--md-sys-color-on-tertiary-container);
+            border-radius: var(--radius-pill);
             font-size: 12px;
-            display: flex;
+            font-weight: 500;
+            line-height: 16px;
+            display: inline-flex;
             align-items: center;
-            gap: 5px;
-            border: 1px solid #ccc;
+            gap: 6px;
+            border: 1px solid rgba(116, 199, 236, 0.3);
         }
         .remove-actor, .remove-actor-filter {
             border: none;
-            background: none;
+            background: transparent;
             cursor: pointer;
-            font-weight: bold;
+            font-weight: 600;
             padding: 0 2px;
-            color: #555;
+            line-height: 1;
+            color: var(--md-sys-color-on-tertiary-container);
+            opacity: 0.8;
         }
         .remove-actor:hover, .remove-actor-filter:hover {
-            color: #e53e3e;
+            background: transparent;
+            color: var(--md-sys-color-error);
+            opacity: 1;
         }
+
+        /* --- Context Menu --- */
+        #customContextMenu {
+            position: fixed;
+            z-index: 1000;
+            min-width: 140px;
+            background-color: var(--md-sys-color-surface-container);
+            border: 1px solid var(--md-sys-color-outline);
+            box-shadow: 0 8px 24px rgba(17, 17, 27, 0.55);
+            border-radius: var(--radius-lg);
+            padding: 6px;
+        }
+        .context-menu-item {
+            padding: 8px 12px;
+            border-radius: var(--radius-sm);
+            font-size: 13px;
+            color: var(--md-sys-color-on-surface);
+            cursor: pointer;
+            transition: background-color 0.12s ease;
+        }
+        .context-menu-item:hover {
+            background-color: var(--md-sys-color-surface-container-high);
+        }
+
+        /* --- Forms --- */
+        .form-group {
+            margin-bottom: 14px;
+        }
+        .form-group label {
+            display: block;
+            margin-bottom: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            line-height: 16px;
+            letter-spacing: 0.02em;
+            color: var(--md-sys-color-on-surface-variant);
+        }
+        .input-action-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .input-action-row input {
+            flex-grow: 1;
+        }
+
         .image-input-group {
             display: flex;
-            gap: 6px;
+            gap: 8px;
+        }
+        .image-input-group input {
+            flex-grow: 1;
         }
         .image-preview-container {
             margin-top: 8px;
             display: flex;
             align-items: center;
             gap: 10px;
-            padding: 8px;
-            background-color: #f9f9f9;
-            border: 1px solid #e0e0e0;
-            border-radius: 4px;
+            padding: 8px 10px;
+            background-color: var(--md-sys-color-surface-container);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-radius: var(--radius-md);
         }
         .preview-thumb {
             max-width: 90px;
             max-height: 65px;
-            border-radius: 4px;
+            border-radius: var(--radius-sm);
             object-fit: cover;
-            background-color: #eee;
-            border: 1px solid #ddd;
+            background-color: var(--md-sys-color-surface-container-low);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            flex-shrink: 0;
         }
         .preview-info {
             display: flex;
             flex-direction: column;
-            gap: 4px;
-            font-size: 11px;
-            color: #666;
+            gap: 2px;
+            font-size: 12px;
+            color: var(--md-sys-color-on-surface-variant);
             overflow: hidden;
             text-overflow: ellipsis;
         }
         .preview-status {
             font-weight: 500;
+            color: var(--md-sys-color-on-surface);
         }
+
         .identifier-warning {
             display: none;
-            color: #b45309;
-            background-color: #fef3c7;
-            border: 1px solid #fde68a;
-            border-radius: 4px;
+            color: var(--md-sys-color-warning);
+            background-color: var(--md-sys-color-warning-container);
+            border: 1px solid rgba(249, 226, 175, 0.3);
+            border-radius: var(--radius-sm);
             padding: 6px 10px;
             margin-top: 6px;
             font-size: 12px;
             line-height: 1.4;
         }
         .identifier-warning a {
-            color: #b45309;
+            color: var(--md-sys-color-primary);
             font-weight: 600;
             text-decoration: underline;
             cursor: pointer;
             margin-left: 4px;
         }
         .identifier-warning a:hover {
-            color: #92400e;
+            color: var(--md-sys-color-primary-hover);
         }
+
         .view-footer {
-            padding: 10px;
-            border-top: 1px solid #eee;
+            flex-shrink: 0;
+            padding: 12px;
+            border-top: 1px solid var(--md-sys-color-outline-variant);
             display: flex;
-            gap: 10px;
+            gap: 8px;
+            align-items: center;
             justify-content: flex-end;
-            background-color: white; /* 確保 footer 不透明 */
+            background-color: var(--md-sys-color-surface-container-low);
         }
         .view-header {
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
+
+        /* --- Manage Tags View --- */
+        .tag-create-card {
+            background-color: var(--md-sys-color-surface-container);
+            border-radius: var(--radius-lg);
+            padding: 12px;
+            margin-bottom: 14px;
+        }
+        .tag-create-card .form-group {
+            margin-bottom: 0;
+        }
+        .section-divider {
+            border: none;
+            border-top: 1px solid var(--md-sys-color-outline-variant);
+            margin: 0 0 12px 0;
+        }
         .manage-tag-list {
             list-style: none;
             padding: 0;
             margin: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
         }
         .manage-tag-item {
             display: flex;
             align-items: center;
-            padding: 8px;
-            border-bottom: 1px solid #eee;
+            padding: 10px 12px;
+            border-radius: var(--radius-md);
+            background-color: var(--md-sys-color-surface-container);
+            border: 1px solid transparent;
+            transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+        }
+        .manage-tag-item:hover {
+            background-color: var(--md-sys-color-surface-container-high);
+        }
+        .manage-tag-item.dragging {
+            opacity: 0.65;
+            background-color: var(--md-sys-color-surface-container-high);
+            border-color: var(--md-sys-color-primary);
+        }
+        .manage-tag-item.drag-over {
+            border-color: var(--md-sys-color-primary);
+            box-shadow: 0 -2px 0 0 var(--md-sys-color-primary);
         }
         .drag-handle {
-            cursor: move;
+            cursor: grab;
             margin-right: 10px;
-            color: #888;
+            color: var(--md-sys-color-outline);
+            font-size: 14px;
+            user-select: none;
         }
-        .drag-handle::before { content: '☰'; }
-        .tag-name { flex-grow: 1; }
-        .tag-actions button { margin-left: 5px; }
+        .drag-handle::before { content: '⋮⋮'; }
+        .tag-name {
+            flex-grow: 1;
+            font-size: 14px;
+            font-weight: 500;
+            color: var(--md-sys-color-on-surface);
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .tag-actions {
+            display: flex;
+            gap: 6px;
+            flex-shrink: 0;
+        }
+        .tag-actions button {
+            padding: 4px 10px;
+            font-size: 12px;
+            background-color: var(--md-sys-color-surface-container-low);
+        }
+        .tag-actions button:hover {
+            background-color: var(--md-sys-color-surface-container-high);
+        }
 
-        /* Cloud Sync Modal */
+        /* --- Cloud Sync & Local Backup Modal --- */
         .modal-overlay {
             position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0, 0, 0, 0.4);
+            inset: 0;
+            background: rgba(17, 17, 27, 0.75);
+            backdrop-filter: blur(2px);
             display: flex;
             align-items: center;
             justify-content: center;
             z-index: 2000;
         }
         .modal-content {
-            background: #fff;
-            border-radius: 8px;
-            width: 90%;
-            max-width: 360px;
-            max-height: 85vh;
+            background: var(--md-sys-color-surface);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-radius: var(--radius-xl);
+            width: 92%;
+            max-width: 368px;
+            max-height: 86vh;
             overflow-y: auto;
-            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+            box-shadow: 0 12px 32px rgba(17, 17, 27, 0.6);
             display: flex;
             flex-direction: column;
         }
         .modal-header {
-            padding: 12px 16px;
-            border-bottom: 1px solid #eee;
+            padding: 14px 16px;
+            background-color: var(--md-sys-color-surface-container-low);
+            border-bottom: 1px solid var(--md-sys-color-outline-variant);
             display: flex;
             justify-content: space-between;
             align-items: center;
         }
+        .modal-header h3 {
+            margin: 0;
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface);
+        }
+        .modal-close-btn {
+            border: none;
+            background: transparent;
+            color: var(--md-sys-color-on-surface-variant);
+            font-size: 20px;
+            line-height: 1;
+            padding: 4px 8px;
+            border-radius: var(--radius-pill);
+        }
+        .modal-close-btn:hover {
+            background-color: var(--md-sys-color-surface-container);
+            color: var(--md-sys-color-on-surface);
+        }
         .modal-body {
-            padding: 16px;
+            padding: 14px;
             font-size: 13px;
-            color: #333;
+            color: var(--md-sys-color-on-surface);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
         }
         .sync-card {
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 6px;
-            padding: 12px;
+            background: var(--md-sys-color-surface-container);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            border-radius: var(--radius-lg);
+            padding: 14px;
+        }
+        .sync-card-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface);
+            margin-bottom: 8px;
+        }
+        .sync-card-desc {
+            margin: 0 0 12px 0;
+            font-size: 12px;
+            line-height: 1.5;
+            color: var(--md-sys-color-on-surface-variant);
+        }
+        .sync-code-box {
             margin-bottom: 12px;
+            background: var(--md-sys-color-surface-container-low);
+            border: 1px solid var(--md-sys-color-outline-variant);
+            padding: 10px;
+            border-radius: var(--radius-sm);
+        }
+        .sync-code-label {
+            display: block;
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--md-sys-color-on-surface-variant);
+            margin-bottom: 4px;
+        }
+        .sync-code-value {
+            display: block;
+            font-family: var(--font-mono);
+            font-size: 11px;
+            word-break: break-all;
+            color: var(--md-sys-color-secondary);
+            margin-bottom: 8px;
+        }
+        .sync-field {
+            margin-bottom: 10px;
+        }
+        .sync-field label {
+            display: block;
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--md-sys-color-on-surface-variant);
+            margin-bottom: 4px;
+        }
+        .sync-account-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .sync-account-label {
+            font-size: 12px;
+            color: var(--md-sys-color-on-surface-variant);
+        }
+        .sync-account-email {
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--md-sys-color-secondary);
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .sync-status-line {
+            margin-bottom: 12px;
+            font-size: 12px;
+            font-weight: 500;
+        }
+        .sync-btn-full {
+            width: 100%;
+            padding: 8px 12px;
+            margin-bottom: 8px;
+        }
+        .sync-btn-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 8px;
+        }
+        .sync-btn-row:last-child {
+            margin-bottom: 0;
+        }
+        .sync-btn-row button {
+            flex: 1;
+            font-size: 12px;
+            padding: 7px 10px;
+            background-color: var(--md-sys-color-surface-container-high);
+        }
+        .sync-btn-row button:hover {
+            background-color: var(--md-sys-color-outline);
+        }
+        .sync-btn-compact {
+            font-size: 11px;
+            padding: 4px 10px;
         }
     </style>
 </head>
@@ -430,30 +813,30 @@
 <div id="itemsView" class="view">
     <div class="toolbar">
         <div class="button-group-top">
-            <button id="addItemButton" title="Add current tab">Add</button>
+            <button id="addItemButton" class="button-primary" title="Add current tab">+ Add</button>
             <button id="randomButton">Random</button>
             <span class="spacer"></span>
             <button id="cloudSyncButton" title="Sync & Backup Settings">Sync</button>
             <button id="manageTagsButton">Tags</button>
         </div>
-        
+
         <div class="search-container">
-            <input type="search" id="itemSearchInput" placeholder="Search...">
+            <input type="search" id="itemSearchInput" placeholder="Search collection...">
             <button id="clearSearchButton" title="Clear search">&times;</button>
         </div>
-        
+
         <div id="tagFilterContainer"></div>
-        
+
         <div id="actorFilterContainer">
-            <div style="display: flex; gap: 5px; margin-bottom: 5px;">
+            <div class="actor-filter-row">
                 <div class="clearable-input-wrapper">
                     <input type="text" id="actorFilterInput" list="actorFilterDatalist" placeholder="Filter Actor...">
                     <button id="clearActorFilterButton" type="button" title="Clear actor filter">&times;</button>
                 </div>
                 <datalist id="actorFilterDatalist"></datalist>
-                <button id="addActorFilterButton" type="button" title="Add actor filter">Add</button>
+                <button id="addActorFilterButton" class="button-tonal" type="button" title="Add actor filter">Add</button>
             </div>
-            <div id="selectedActorFiltersContainer" style="display: none; flex-wrap: wrap; gap: 6px; margin-bottom: 5px; max-height: 60px; overflow-y: auto;"></div>
+            <div id="selectedActorFiltersContainer" class="actor-selected-row"></div>
         </div>
     </div>
     <!-- List Container: This is what scrolls -->
@@ -463,7 +846,7 @@
 <!-- Add/Edit Item View -->
 <div id="addItemView" class="view">
     <div class="toolbar">
-        <h3>Add / Edit Item</h3>
+        <h3>Add / Edit Collection Item</h3>
     </div>
     <div class="form-container">
         <div class="form-group">
@@ -482,8 +865,8 @@
         <div class="form-group">
             <label for="itemImageUrlInput">Image URL</label>
             <div class="image-input-group">
-                <input type="url" id="itemImageUrlInput" placeholder="Leave empty to auto-detect" style="flex-grow: 1;">
-                <button id="fetchImageButton" type="button" title="Fetch preview image from URL">Fetch</button>
+                <input type="url" id="itemImageUrlInput" placeholder="Leave empty to auto-detect">
+                <button id="fetchImageButton" class="button-tonal" type="button" title="Fetch preview image from URL">Fetch</button>
             </div>
             <div id="imagePreviewContainer" class="image-preview-container" style="display: none;">
                 <img id="imagePreview" class="preview-thumb" alt="Preview">
@@ -492,15 +875,15 @@
                 </div>
             </div>
         </div>
-        
+
         <div class="form-group">
             <label for="itemActorInput">Actors</label>
-            <div style="display: flex; gap: 5px; margin-bottom: 5px;">
-                <input type="text" id="itemActorInput" list="actorSuggestions" placeholder="Name..." style="flex-grow: 1;">
+            <div class="input-action-row">
+                <input type="text" id="itemActorInput" list="actorSuggestions" placeholder="Name...">
                 <datalist id="actorSuggestions"></datalist>
-                <button id="addActorButton" type="button">Add</button>
+                <button id="addActorButton" class="button-tonal" type="button">Add</button>
             </div>
-            <div id="selectedActorsContainer" class="tag-selector" style="min-height: 40px;"></div>
+            <div id="selectedActorsContainer" class="tag-selector tag-selector-compact"></div>
         </div>
 
         <div class="form-group">
@@ -511,8 +894,8 @@
     <div class="view-footer">
         <button id="deleteItemButton" class="button-danger">Delete</button>
         <div class="spacer"></div>
-        <button id="saveItemButton">Save</button>
-        <button id="cancelButton">Cancel</button>
+        <button id="cancelButton" class="button-ghost">Cancel</button>
+        <button id="saveItemButton" class="button-primary">Save</button>
     </div>
 </div>
 
@@ -525,14 +908,16 @@
         </div>
     </div>
     <div class="form-container">
-        <div class="form-group">
-            <label for="newTagInput">Add New Tag</label>
-            <div style="display: flex; gap: 10px;">
-                <input type="text" id="newTagInput" placeholder="Enter new tag name" style="flex-grow: 1;">
-                <button id="addNewTagButton">Add</button>
+        <div class="tag-create-card">
+            <div class="form-group">
+                <label for="newTagInput">Add New Tag</label>
+                <div class="input-action-row" style="margin-bottom: 0;">
+                    <input type="text" id="newTagInput" placeholder="Enter new tag name">
+                    <button id="addNewTagButton" class="button-primary">Add</button>
+                </div>
             </div>
         </div>
-        <hr>
+        <hr class="section-divider">
         <ul id="manageTagList" class="manage-tag-list"></ul>
     </div>
 </div>
@@ -541,56 +926,56 @@
 <div id="cloudSyncModal" class="modal-overlay" style="display: none;">
     <div class="modal-content">
         <div class="modal-header">
-            <h3 style="margin: 0; font-size: 16px;">Sync & Backup</h3>
-            <button id="closeCloudSyncModalButton" style="border: none; background: transparent; font-size: 18px; cursor: pointer;">&times;</button>
+            <h3>Sync & Backup</h3>
+            <button id="closeCloudSyncModalButton" class="modal-close-btn" title="Close">&times;</button>
         </div>
         <div class="modal-body">
-            <!-- 雲端未登入畫面 -->
+            <!-- Cloud Auth (Disconnected) -->
             <div id="cloudAuthSection" style="display: none;">
                 <div class="sync-card">
-                    <div style="font-weight: bold; margin-bottom: 6px;">Google Drive Sync</div>
-                    <p style="margin-top: 0; line-height: 1.5; color: #555;">跨裝置無縫同步您的收藏庫與快捷搜尋設定，資料存放於 Google 雲端硬碟應用資料夾 (appDataFolder)。</p>
-                    
-                    <div style="margin-bottom: 12px; background: #e2e8f0; padding: 8px; border-radius: 4px;">
-                        <span style="display: block; font-size: 11px; font-weight: bold; color: #334155; margin-bottom: 3px;">Authorized Redirect URI (請填入 Google Console):</span>
-                        <code id="cloudRedirectUriText" style="display: block; font-size: 11px; word-break: break-all; color: #0f172a; margin-bottom: 6px;">-</code>
-                        <button id="copyRedirectUriButton" type="button" style="font-size: 11px; padding: 2px 8px;">Copy URI</button>
+                    <div class="sync-card-title">Google Drive Sync</div>
+                    <p class="sync-card-desc">跨裝置無縫同步您的收藏庫與快捷搜尋設定，資料存放於 Google 雲端硬碟應用資料夾 (appDataFolder)。</p>
+
+                    <div class="sync-code-box">
+                        <span class="sync-code-label">Authorized Redirect URI (請填入 Google Console):</span>
+                        <code id="cloudRedirectUriText" class="sync-code-value">-</code>
+                        <button id="copyRedirectUriButton" class="sync-btn-compact" type="button">Copy URI</button>
                     </div>
 
-                    <div style="margin-bottom: 10px;">
-                        <label for="cloudClientIdInput" style="display: block; font-size: 11px; color: #666; margin-bottom: 4px;">OAuth 2.0 Client ID:</label>
-                        <input type="text" id="cloudClientIdInput" placeholder="xxxx.apps.googleusercontent.com" style="width: 100%; box-sizing: border-box; font-size: 12px; padding: 5px;">
+                    <div class="sync-field">
+                        <label for="cloudClientIdInput">OAuth 2.0 Client ID:</label>
+                        <input type="text" id="cloudClientIdInput" placeholder="xxxx.apps.googleusercontent.com">
                     </div>
-                    <button id="saveClientIdButton" style="font-size: 11px; margin-bottom: 10px;">Save Client ID</button>
-                    <button id="connectGoogleDriveButton" class="button-primary" style="width: 100%; padding: 8px;">Connect Google Drive</button>
+                    <button id="saveClientIdButton" class="sync-btn-compact" style="margin-bottom: 10px;">Save Client ID</button>
+                    <button id="connectGoogleDriveButton" class="button-primary sync-btn-full" style="margin-bottom: 0;">Connect Google Drive</button>
                 </div>
             </div>
 
-            <!-- 雲端已連線畫面 -->
+            <!-- Cloud Connected -->
             <div id="cloudConnectedSection" style="display: none;">
                 <div class="sync-card">
-                    <div style="font-weight: bold; margin-bottom: 6px;">Google Drive Sync</div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <span style="font-size: 12px; color: #555;">Account:</span>
-                        <span id="cloudUserEmail" style="color: #2563eb; font-weight: 500;">-</span>
+                    <div class="sync-card-title">Google Drive Sync</div>
+                    <div class="sync-account-row">
+                        <span class="sync-account-label">Account:</span>
+                        <span id="cloudUserEmail" class="sync-account-email">-</span>
                     </div>
-                    <div id="cloudSyncStatusText" style="margin-bottom: 10px; font-size: 12px;">● Idle</div>
-                    <button id="syncNowButton" class="button-primary" style="width: 100%; padding: 8px; margin-bottom: 8px;">Sync Now (Smart Merge)</button>
-                    <div style="display: flex; gap: 8px; margin-bottom: 8px;">
-                        <button id="pullNowButton" style="flex: 1; font-size: 11px;">Pull (Cloud to Local)</button>
-                        <button id="pushNowButton" style="flex: 1; font-size: 11px;">Push (Local to Cloud)</button>
+                    <div id="cloudSyncStatusText" class="sync-status-line">● Idle</div>
+                    <button id="syncNowButton" class="button-primary sync-btn-full">Sync Now (Smart Merge)</button>
+                    <div class="sync-btn-row">
+                        <button id="pullNowButton">Pull (Cloud to Local)</button>
+                        <button id="pushNowButton">Push (Local to Cloud)</button>
                     </div>
-                    <button id="disconnectGoogleDriveButton" class="button-danger" style="width: 100%; font-size: 12px; padding: 6px;">Disconnect</button>
+                    <button id="disconnectGoogleDriveButton" class="button-danger sync-btn-full" style="margin-bottom: 0;">Disconnect</button>
                 </div>
             </div>
 
-            <!-- 本地備份與還原 (原 Exp / Imp) -->
+            <!-- Local File Backup -->
             <div class="sync-card">
-                <div style="font-weight: bold; margin-bottom: 6px;">Local File Backup</div>
-                <p style="margin-top: 0; margin-bottom: 10px; line-height: 1.4; color: #555; font-size: 12px;">將收藏庫與快捷搜尋設定匯出為 JSON 備份檔，或從本機檔案還原。</p>
-                <div style="display: flex; gap: 8px;">
-                    <button id="exportButton" style="flex: 1; padding: 7px; font-size: 12px;">Export JSON</button>
-                    <button id="importButton" style="flex: 1; padding: 7px; font-size: 12px;">Import JSON</button>
+                <div class="sync-card-title">Local File Backup</div>
+                <p class="sync-card-desc">將收藏庫與快捷搜尋設定匯出為 JSON 備份檔，或從本機檔案還原。</p>
+                <div class="sync-btn-row">
+                    <button id="exportButton">Export JSON</button>
+                    <button id="importButton">Import JSON</button>
                     <input id="fileInput" type="file" accept=".json,application/json" style="display: none"/>
                 </div>
             </div>
