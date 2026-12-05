@@ -6,10 +6,9 @@ import { exportBackupFile, restoreUnifiedBackup } from './backupCoordinator.js';
 import { GoogleDriveAdapter } from './googleDriveAdapter.js';
 import { SyncCoordinator } from './syncCoordinator.js';
 import { initCloudSyncView } from './cloudSyncView.js';
-import { initItemsView, displayItemsByTag, refreshItemsList, refreshItemsView } from './itemsView.js';
+import { initItemsView, displayItemsByTag, refreshItemsList, refreshItemsView, revealItem } from './itemsView.js';
 import { initAddItemView, showAddItemView } from './addItemView.js';
 import { initManageTagsView, showManageTagsView, displayManageTagList } from './manageTagsView.js';
-import { highlightAndScrollToItem } from './highlightHelper.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   // --- Elements (Layout) ---
@@ -206,17 +205,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         if (targetId) {
           showView(itemsView);
           displayMainLibrary();
-          setTimeout(() => {
-            const listItem = document.getElementById(`item-${targetId}`);
-            if (listItem) {
-              highlightAndScrollToItem(listItem, {
-                duration: 3000,
-                scrollBehavior: 'smooth',
-                scrollBlock: 'center',
-                realignOnImageLoad: true
-              });
-            }
-          }, 50);
+          revealItem(targetId);
           if (typeof sendResponse === 'function') sendResponse({ success: true });
           return true;
         }

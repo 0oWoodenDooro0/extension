@@ -7,9 +7,11 @@ import {
   initItemsView,
   refreshItemsView,
   renderItemElement,
+  revealItem,
   getActiveFilters,
   resetFilters
 } from '../sidebar/itemsView.js';
+import { createCollectionListViewport } from '../sidebar/collectionListViewport.js';
 import { initAddItemView, showAddItemView } from '../sidebar/addItemView.js';
 import { collectionStore, MemoryStorageAdapter } from '../sidebar/store.js';
 import { identifierRuleStore } from '../identifierRuleStore.js';
@@ -447,7 +449,7 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
     resetFilters();
   });
 
-  describe('Tag Click Callback & Filtering', () => {
+  describe('Tag Click Callback & Filtering (Delegated via CollectionListViewport)', () => {
     it('invokes custom onTagClick callback with clean tag name and event when an .item-tag is clicked', () => {
       const item = {
         id: 'item-click-1',
@@ -457,18 +459,24 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
       };
 
       const calls = [];
-      const onTagClick = (tag, event) => {
-        calls.push({ tag, event });
-      };
+      const container = globalThis.document.createElement('ul');
+      const viewport = createCollectionListViewport({
+        container,
+        doc: globalThis.document,
+        onTagClick: (tag, event) => {
+          calls.push({ tag, event });
+        }
+      });
+      viewport.setItems([item]);
 
-      const card = renderItemElement(item, globalThis.document, { onTagClick });
-      const tagSpan = card.querySelector('.item-tag');
+      const tagSpan = container.querySelector('.item-tag');
       assert.ok(tagSpan, 'Tag span should exist');
 
       const clickEvent = tagSpan.click();
       assert.strictEqual(calls.length, 1, 'onTagClick should be called once');
       assert.strictEqual(calls[0].tag, 'Frontend');
       assert.strictEqual(calls[0].event, clickEvent);
+      viewport.destroy();
     });
 
     it('invokes onTagClick for each specific tag among multiple rendered tags', () => {
@@ -480,11 +488,15 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
       };
 
       const calls = [];
-      const card = renderItemElement(item, globalThis.document, {
+      const container = globalThis.document.createElement('ul');
+      const viewport = createCollectionListViewport({
+        container,
+        doc: globalThis.document,
         onTagClick: (tag) => calls.push(tag)
       });
+      viewport.setItems([item]);
 
-      const tagSpans = card.querySelectorAll('.item-tag');
+      const tagSpans = container.querySelectorAll('.item-tag');
       assert.strictEqual(tagSpans.length, 3);
 
       tagSpans[0].click();
@@ -495,6 +507,7 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
 
       tagSpans[2].click();
       assert.deepStrictEqual(calls, ['Frontend', 'JavaScript', 'CSS']);
+      viewport.destroy();
     });
 
     it('preserves exact tag identity when tag already begins with #', () => {
@@ -506,40 +519,61 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
       };
 
       let clickedTag = null;
-      const card = renderItemElement(item, globalThis.document, {
+      const container = globalThis.document.createElement('ul');
+      const viewport = createCollectionListViewport({
+        container,
+        doc: globalThis.document,
         onTagClick: (tag) => {
           clickedTag = tag;
         }
       });
+      viewport.setItems([item]);
 
-      const tagSpan = card.querySelector('.item-tag');
+      const tagSpan = container.querySelector('.item-tag');
       tagSpan.click();
       assert.strictEqual(clickedTag, '#PreHashed');
+      viewport.destroy();
     });
 
-    it('invokes default toggleFilter and updates active tag filters when no onTagClick option is provided', () => {
-      const item = {
-        id: 'item-toggle-default',
-        title: 'Default Toggle Item',
-        url: 'https://example.com/toggle-default',
-        tags: ['WebDev']
-      };
+    it('invokes toggleFilter and updates active tag filters when clicking a Tag chip in initialized itemsView', async () => {
+      const originalAdapter = collectionStore.adapter;
+      const itemList = globalThis.document.createElement('ul');
+      itemList.id = 'itemList';
 
-      const card = renderItemElement(item, globalThis.document);
-      const tagSpan = card.querySelector('.item-tag');
+      try {
+        collectionStore.adapter = new MemoryStorageAdapter();
+        await collectionStore.importData({
+          items: [{
+            id: 'item-toggle-default',
+            title: 'Default Toggle Item',
+            url: 'https://example.com/toggle-default',
+            tags: ['WebDev'],
+            addDate: 1000
+          }],
+          tags: ['WebDev']
+        });
 
-      assert.deepStrictEqual(getActiveFilters(), []);
-      tagSpan.click();
-      assert.deepStrictEqual(getActiveFilters(), ['WebDev']);
+        initItemsView({});
+        refreshItemsView();
 
-      // Clicking again toggles off
-      tagSpan.click();
-      assert.deepStrictEqual(getActiveFilters(), []);
+        const tagSpan = itemList.querySelector('.item-tag');
+        assert.ok(tagSpan, 'Tag span should be rendered in itemList');
+
+        assert.deepStrictEqual(getActiveFilters(), []);
+        tagSpan.click();
+        assert.deepStrictEqual(getActiveFilters(), ['WebDev']);
+
+        // Clicking again toggles off (re-query tagSpan since list re-rendered)
+        itemList.querySelector('.item-tag').click();
+        assert.deepStrictEqual(getActiveFilters(), []);
+      } finally {
+        collectionStore.adapter = originalAdapter;
+      }
     });
   });
 
   describe('Event Isolation & Propagation Control', () => {
-    it('calls stopPropagation() on the click event when clicking an .item-tag', () => {
+    it('calls stopPropagation() on the click event when clicking an .item-tag inside CollectionListViewport', () => {
       const item = {
         id: 'item-stop-prop',
         title: 'Stop Propagation Item',
@@ -547,14 +581,21 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
         tags: ['Isolation']
       };
 
-      const card = renderItemElement(item, globalThis.document);
-      const tagSpan = card.querySelector('.item-tag');
+      const container = globalThis.document.createElement('ul');
+      const viewport = createCollectionListViewport({
+        container,
+        doc: globalThis.document,
+        onTagClick: () => {}
+      });
+      viewport.setItems([item]);
 
+      const tagSpan = container.querySelector('.item-tag');
       const clickEvent = tagSpan.click();
       assert.strictEqual(clickEvent.propagationStopped, true, 'propagationStopped must be true');
+      viewport.destroy();
     });
 
-    it('does NOT trigger parent card click listener when clicking an .item-tag', () => {
+    it('does NOT trigger onItemClick when clicking an .item-tag inside CollectionListViewport', () => {
       const item = {
         id: 'item-card-isolation',
         title: 'Card Isolation Test',
@@ -562,24 +603,28 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
         tags: ['IsolatedTag']
       };
 
-      let cardListenerInvoked = false;
+      let itemClickInvoked = false;
       let tagClickInvoked = false;
 
-      const card = renderItemElement(item, globalThis.document, {
+      const container = globalThis.document.createElement('ul');
+      const viewport = createCollectionListViewport({
+        container,
+        doc: globalThis.document,
+        onItemClick: () => {
+          itemClickInvoked = true;
+        },
         onTagClick: () => {
           tagClickInvoked = true;
         }
       });
+      viewport.setItems([item]);
 
-      card.addEventListener('click', () => {
-        cardListenerInvoked = true;
-      });
-
-      const tagSpan = card.querySelector('.item-tag');
+      const tagSpan = container.querySelector('.item-tag');
       tagSpan.click();
 
       assert.strictEqual(tagClickInvoked, true, 'Tag click callback should be invoked');
-      assert.strictEqual(cardListenerInvoked, false, 'Card direct click listener MUST NOT be invoked');
+      assert.strictEqual(itemClickInvoked, false, 'Card click callback MUST NOT be invoked');
+      viewport.destroy();
     });
 
     it('allows click event to bubble to card when clicking non-tag elements (title, actor, image, card root)', () => {
@@ -593,14 +638,17 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
       };
 
       const clickedUrls = [];
-      const card = renderItemElement(item, globalThis.document);
-      card.addEventListener('click', (e) => {
-        const li = e.target.closest('.listItem');
-        if (li && li.dataset.url) {
-          clickedUrls.push(li.dataset.url);
+      const container = globalThis.document.createElement('ul');
+      const viewport = createCollectionListViewport({
+        container,
+        doc: globalThis.document,
+        onItemClick: (clickedItem) => {
+          clickedUrls.push(clickedItem.url);
         }
       });
+      viewport.setItems([item]);
 
+      const card = container.children[0];
       const titleSpan = card.querySelector('.item-title');
       const actorSpan = card.querySelector('.item-actor');
       const imageEl = card.querySelector('.item-image');
@@ -630,6 +678,7 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
       card.click();
       assert.strictEqual(clickedUrls.length, 5);
       assert.strictEqual(clickedUrls[4], item.url);
+      viewport.destroy();
     });
 
     it('prevents tabAdapter.openAdjacent in list container delegation when clicking .item-tag', async () => {
@@ -639,45 +688,38 @@ describe('Collection Item Card Tag Click-to-Filter & Event Isolation (Ticket #15
 
       const openedTabs = [];
       const originalOpenAdjacent = tabAdapter.openAdjacent;
+      const originalAdapter = collectionStore.adapter;
       tabAdapter.openAdjacent = async (url) => {
         openedTabs.push(url);
       };
 
       try {
-        // List event delegation matching sidebar itemsView behavior
-        itemList.addEventListener('click', async (e) => {
-          if (e.target && typeof e.target.closest === 'function' && e.target.closest('.item-tag')) {
-            return;
-          }
-          const li = e.target.closest('.listItem');
-          if (li && li.dataset.url) {
-            tabAdapter.openAdjacent(li.dataset.url);
-          }
-        });
-
         const item = {
           id: 'item-delegation',
           title: 'Delegation Test Item',
           url: 'https://example.com/delegation-item',
-          tags: ['DelegatedTag']
+          tags: ['DelegatedTag'],
+          addDate: 1000
         };
+        collectionStore.adapter = new MemoryStorageAdapter();
+        await collectionStore.importData({ items: [item], tags: ['DelegatedTag'] });
 
-        const card = renderItemElement(item, doc);
-        itemList.appendChild(card);
+        initItemsView({});
+        refreshItemsView();
 
-        const tagSpan = card.querySelector('.item-tag');
-        const titleSpan = card.querySelector('.item-title');
-
+        const tagSpan = itemList.querySelector('.item-tag');
         // Clicking tag must NOT open tab
         tagSpan.click();
         assert.strictEqual(openedTabs.length, 0, 'Tag click must not trigger tabAdapter.openAdjacent');
 
         // Clicking title MUST open tab
+        const titleSpan = itemList.querySelector('.item-title');
         titleSpan.click();
         assert.strictEqual(openedTabs.length, 1, 'Title click must trigger tabAdapter.openAdjacent');
         assert.strictEqual(openedTabs[0], item.url);
       } finally {
         tabAdapter.openAdjacent = originalOpenAdjacent;
+        collectionStore.adapter = originalAdapter;
       }
     });
   });
@@ -1133,26 +1175,40 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
   });
 
   describe('Actor Filter Input (#actorFilterInput & #clearActorFilterButton)', () => {
-    it('clears Actor filter input and refreshes list on #clearActorFilterButton click while preserving pinned Actor chips', () => {
+    it('debounces Actor filter input, cancels pending debounce, clears input, and refreshes list on #clearActorFilterButton click while preserving pinned Actor chips', (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+
       // Pin "Dan Abramov" as an Actor chip
       elements.actorFilterInput.value = 'Dan Abramov';
       elements.addActorFilterButton.click();
       assert.deepStrictEqual(renderedIds(), ['item-2', 'item-1']);
       assert.strictEqual(elements.selectedActorFiltersContainer.querySelectorAll('.actor-chip').length, 1);
 
-      // Type additional live Actor filter "Ryan"
+      // Type additional live Actor filter "Ryan" — debounced by 300ms
       elements.actorFilterInput.value = 'Ryan';
       elements.actorFilterInput.dispatchEvent({ type: 'input' });
+      assert.deepStrictEqual(renderedIds(), ['item-2', 'item-1'], 'Should debounce live Actor filter input');
+
+      t.mock.timers.tick(300);
       assert.deepStrictEqual(renderedIds(), ['item-2']);
 
-      // Click clear button: clears live Actor filter only, keeps pinned Actor chip
+      // Type a pending live Actor filter, then click clear button
+      elements.actorFilterInput.value = 'Nonexistent';
+      elements.actorFilterInput.dispatchEvent({ type: 'input' });
       elements.clearActorFilterButton.click();
       assert.strictEqual(elements.actorFilterInput.value, '');
       assert.deepStrictEqual(renderedIds(), ['item-2', 'item-1']);
       assert.strictEqual(elements.selectedActorFiltersContainer.querySelectorAll('.actor-chip').length, 1);
+
+      // Pending Actor debounce timer must have been cancelled
+      const firstNodeAfterClear = elements.itemList.children[0];
+      t.mock.timers.tick(350);
+      assert.ok(elements.itemList.children[0] === firstNodeAfterClear, 'Pending Actor debounce should be cancelled');
     });
 
-    it('clears Actor filter input, refreshes list, keeps focus, and preserves pinned Actor chips on Escape', () => {
+    it('clears Actor filter input, cancels pending debounce, refreshes list, keeps focus, and preserves pinned Actor chips on Escape', (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+
       // Pin "Dan Abramov"
       elements.actorFilterInput.value = 'Dan Abramov';
       elements.addActorFilterButton.click();
@@ -1162,7 +1218,12 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
       elements.actorFilterInput.focus();
       elements.actorFilterInput.value = 'Ryan';
       elements.actorFilterInput.dispatchEvent({ type: 'input' });
+      t.mock.timers.tick(300);
       assert.deepStrictEqual(renderedIds(), ['item-2']);
+
+      // Start another pending debounce then press Escape
+      elements.actorFilterInput.value = 'Guido';
+      elements.actorFilterInput.dispatchEvent({ type: 'input' });
 
       const escEvent = createKeydownEvent('Escape');
       elements.actorFilterInput.dispatchEvent(escEvent);
@@ -1173,6 +1234,10 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
       assert.deepStrictEqual(renderedIds(), ['item-2', 'item-1']);
       assert.strictEqual(elements.selectedActorFiltersContainer.querySelectorAll('.actor-chip').length, 1);
 
+      const firstNodeAfterEsc = elements.itemList.children[0];
+      t.mock.timers.tick(350);
+      assert.ok(elements.itemList.children[0] === firstNodeAfterEsc, 'Pending Actor debounce should be cancelled on Escape');
+
       // Whitespace-only text in input is also cleared on Escape
       elements.actorFilterInput.value = '   ';
       elements.actorFilterInput.dispatchEvent({ type: 'input' });
@@ -1182,7 +1247,9 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
       assert.strictEqual(elements.actorFilterInput.value, '');
     });
 
-    it('treats Escape in #actorFilterInput as a no-op when already empty or during IME composition', () => {
+    it('treats Escape in #actorFilterInput as a no-op when already empty or during IME composition', (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+
       // Already empty: no-op
       const firstNodeEmpty = elements.itemList.children[0];
       const emptyEsc = createKeydownEvent('Escape');
@@ -1194,6 +1261,7 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
       // During IME composition: ignore Escape
       elements.actorFilterInput.value = 'Guido';
       elements.actorFilterInput.dispatchEvent({ type: 'input' });
+      t.mock.timers.tick(300);
       assert.deepStrictEqual(renderedIds(), ['item-3']);
 
       const firstNodeFiltered = elements.itemList.children[0];
@@ -1206,13 +1274,17 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
     });
   });
 
-  describe('Filter Reset Hygiene', () => {
-    it('clears #actorFilterInput and cancels pending search debounce in resetFilters()', (t) => {
+  describe('Filter Reset Hygiene & Viewport Reveal', () => {
+    it('clears #actorFilterInput and cancels pending search and actor debounces in resetFilters()', (t) => {
       t.mock.timers.enable({ apis: ['setTimeout'] });
 
       elements.actorFilterInput.value = 'Ryan';
       elements.actorFilterInput.dispatchEvent({ type: 'input' });
+      t.mock.timers.tick(300);
       assert.deepStrictEqual(renderedIds(), ['item-2']);
+
+      elements.actorFilterInput.value = 'Guido';
+      elements.actorFilterInput.dispatchEvent({ type: 'input' });
 
       elements.itemSearchInput.value = 'nonexistent';
       elements.itemSearchInput.dispatchEvent({ type: 'input' });
@@ -1221,10 +1293,22 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
       assert.strictEqual(elements.itemSearchInput.value, '');
       assert.strictEqual(elements.actorFilterInput.value, '');
 
-      // Pending search debounce timer from before resetFilters() must not fire
+      // Pending search and actor debounce timers from before resetFilters() must not fire
       const nodeBeforeTick = elements.itemList.children[0];
       t.mock.timers.tick(350);
-      assert.ok(elements.itemList.children[0] === nodeBeforeTick, 'Pending search debounce should be cancelled on resetFilters()');
+      assert.ok(elements.itemList.children[0] === nodeBeforeTick, 'Pending search and actor debounces should be cancelled on resetFilters()');
+    });
+
+    it('highlights a Collection Item via revealItem(itemId) without raw DOM lookups', (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+
+      assert.strictEqual(revealItem('item-1'), true);
+      const revealedNode = elements.itemList.children.find(n => n.dataset.id === 'item-1');
+      assert.ok(revealedNode);
+      assert.strictEqual(revealedNode.classList.contains('highlighted'), true);
+
+      t.mock.timers.tick(3000);
+      assert.strictEqual(revealedNode.classList.contains('highlighted'), false);
     });
   });
 
