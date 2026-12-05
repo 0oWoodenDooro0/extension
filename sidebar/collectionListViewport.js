@@ -105,6 +105,19 @@ export function createCollectionListViewport({
   let highlightTimerId = null;
   let imageLoadCleanup = null;
 
+  function createSpacerElement(position) {
+    const el = doc.createElement('li');
+    el.className = 'viewport-spacer';
+    el.dataset.spacer = position;
+    el.style.flexShrink = '0';
+    el.style.pointerEvents = 'none';
+    el.style.height = '0px';
+    return el;
+  }
+
+  const topSpacerEl = createSpacerElement('top');
+  const bottomSpacerEl = createSpacerElement('bottom');
+
   function getViewportHeight() {
     return container.clientHeight > 0 ? container.clientHeight : DEFAULT_VIEWPORT_HEIGHT;
   }
@@ -158,16 +171,40 @@ export function createCollectionListViewport({
 
   function updateSpacers(start, end) {
     if (items.length === 0 || end < start) {
-      container.style.paddingTop = '';
-      container.style.paddingBottom = '';
+      topSpacerEl.style.height = '0px';
+      bottomSpacerEl.style.height = '0px';
+      if (topSpacerEl.parentNode === container) container.removeChild(topSpacerEl);
+      if (bottomSpacerEl.parentNode === container) container.removeChild(bottomSpacerEl);
       return;
     }
-    const topSpacer = start > 0 ? offsets[start] : 0;
-    const renderedBottom = offsets[end] + heights[end];
-    const bottomSpacer = end < items.length - 1 ? Math.max(0, totalHeight - renderedBottom) : 0;
 
-    container.style.paddingTop = topSpacer > 0 ? `${LIST_PADDING + topSpacer}px` : '';
-    container.style.paddingBottom = bottomSpacer > 0 ? `${LIST_PADDING + bottomSpacer}px` : '';
+    const topHeight = start > 0 ? Math.max(0, offsets[start] - ITEM_GAP) : 0;
+    const renderedBottom = offsets[end] + heights[end];
+    const bottomHeight = end < items.length - 1 ? Math.max(0, totalHeight - renderedBottom - ITEM_GAP) : 0;
+
+    if (topHeight > 0) {
+      topSpacerEl.style.height = `${topHeight}px`;
+      if (container.children[0] !== topSpacerEl) {
+        container.insertBefore(topSpacerEl, container.firstChild || null);
+      }
+    } else {
+      topSpacerEl.style.height = '0px';
+      if (topSpacerEl.parentNode === container) {
+        container.removeChild(topSpacerEl);
+      }
+    }
+
+    if (bottomHeight > 0) {
+      bottomSpacerEl.style.height = `${bottomHeight}px`;
+      if (container.children[container.children.length - 1] !== bottomSpacerEl) {
+        container.appendChild(bottomSpacerEl);
+      }
+    } else {
+      bottomSpacerEl.style.height = '0px';
+      if (bottomSpacerEl.parentNode === container) {
+        container.removeChild(bottomSpacerEl);
+      }
+    }
   }
 
   function renderWindow(force = false) {
@@ -175,13 +212,6 @@ export function createCollectionListViewport({
     if (!force && start === renderedStart && end === renderedEnd) {
       return;
     }
-
-    const canReconcile =
-      !force &&
-      renderedNodesById.size > 0 &&
-      renderedStart !== -1 &&
-      start <= renderedEnd &&
-      end >= renderedStart;
 
     if (items.length === 0 || end < start) {
       renderedStart = start;
@@ -191,6 +221,13 @@ export function createCollectionListViewport({
       updateSpacers(start, end);
       return;
     }
+
+    const canReconcile =
+      !force &&
+      renderedNodesById.size > 0 &&
+      renderedStart !== -1 &&
+      start <= renderedEnd &&
+      end >= renderedStart;
 
     const newlyMounted = [];
 
@@ -203,14 +240,19 @@ export function createCollectionListViewport({
       // Remove only nodes that scrolled out of [start, end]
       for (const [id, node] of renderedNodesById.entries()) {
         if (!nextIds.has(id)) {
-          container.removeChild(node);
+          if (node.parentNode === container) {
+            container.removeChild(node);
+          }
           renderedNodesById.delete(id);
         }
       }
 
-      // Reconcile [start, end] in-place without detaching surviving nodes
+      // Position top/bottom spacers before reconciling surviving cards
+      updateSpacers(start, end);
+
+      // Reconcile [start, end] in-place between topSpacerEl and bottomSpacerEl
       const nextNodesById = new Map();
-      let cursorIndex = 0;
+      let cursorIndex = topSpacerEl.parentNode === container ? 1 : 0;
       for (let i = start; i <= end; i++) {
         const item = items[i];
         let node = renderedNodesById.get(item.id);
@@ -220,7 +262,6 @@ export function createCollectionListViewport({
           } else {
             node.classList.remove('highlighted');
           }
-          // Existing surviving node stays in place; advance cursor past it
           const currentAtCursor = container.children[cursorIndex];
           if (currentAtCursor !== node) {
             container.insertBefore(node, currentAtCursor || null);
@@ -247,13 +288,18 @@ export function createCollectionListViewport({
       renderedNodesById = nextNodesById;
       updateSpacers(start, end);
     } else {
+      // Update spacers first so scrollHeight never collapses to 0 while swapping cards
+      updateSpacers(start, end);
+
+      for (const node of renderedNodesById.values()) {
+        if (node.parentNode === container) {
+          container.removeChild(node);
+        }
+      }
+
       renderedStart = start;
       renderedEnd = end;
       renderedNodesById = new Map();
-
-      // Apply target spacers before clearing children so the browser does not clamp scrollTop
-      updateSpacers(start, end);
-      container.innerHTML = '';
 
       const fragment = doc.createDocumentFragment();
       for (let i = start; i <= end; i++) {
@@ -266,7 +312,12 @@ export function createCollectionListViewport({
         newlyMounted.push({ index: i, item, node });
         fragment.appendChild(node);
       }
-      container.appendChild(fragment);
+
+      if (bottomSpacerEl.parentNode === container) {
+        container.insertBefore(fragment, bottomSpacerEl);
+      } else {
+        container.appendChild(fragment);
+      }
     }
 
     // Opportunistically record real rendered heights for newly mounted nodes
@@ -324,6 +375,23 @@ export function createCollectionListViewport({
     container.scrollTop = Math.max(0, Math.min(maxScrollTop, centered));
   }
 
+  // Center a mounted card exclusively within container.scrollTop (never scrolling ancestor overflow:hidden views)
+  function alignNodeInContainer(node) {
+    if (!node || typeof node.getBoundingClientRect !== 'function' || typeof container.getBoundingClientRect !== 'function') {
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const nodeRect = node.getBoundingClientRect();
+    if (containerRect.height <= 0 || nodeRect.height <= 0) {
+      return;
+    }
+    const targetScrollTop =
+      (container.scrollTop || 0) +
+      (nodeRect.top - containerRect.top) -
+      (containerRect.height - nodeRect.height) / 2;
+    container.scrollTop = Math.max(0, targetScrollTop);
+  }
+
   function setItems(nextItems) {
     items = Array.isArray(nextItems) ? nextItems : [];
     itemIndexById = new Map();
@@ -356,7 +424,7 @@ export function createCollectionListViewport({
 
     const mountedNode = renderedNodesById.get(itemId);
     if (mountedNode) {
-      mountedNode.scrollIntoView({ behavior: 'instant', block: 'center' });
+      alignNodeInContainer(mountedNode);
       const img = mountedNode.querySelector('img');
       if (img && img.complete === false) {
         const onImageLoad = () => {
@@ -370,9 +438,7 @@ export function createCollectionListViewport({
           centerScrollOnIndex(currentIdx);
           renderWindow(false);
           const refreshedNode = renderedNodesById.get(itemId);
-          if (refreshedNode) {
-            refreshedNode.scrollIntoView({ behavior: 'instant', block: 'center' });
-          }
+          alignNodeInContainer(refreshedNode);
         };
         img.addEventListener('load', onImageLoad, { once: true });
         imageLoadCleanup = () => {

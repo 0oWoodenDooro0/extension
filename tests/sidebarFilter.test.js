@@ -121,6 +121,36 @@ function createMockDocument() {
         }
         return child;
       },
+      insertBefore(newNode, refNode) {
+        if (!refNode) return el.appendChild(newNode);
+        const nodes = newNode.nodeType === 11 ? newNode.childNodes.splice(0) : [newNode];
+        if (newNode.nodeType === 11) newNode.children.length = 0;
+        for (const n of nodes) {
+          n.parentElement = el;
+          n.parentNode = el;
+          const cnIdx = childNodes.indexOf(refNode);
+          if (cnIdx === -1) childNodes.push(n);
+          else childNodes.splice(cnIdx, 0, n);
+          if (n.nodeType === 1) {
+            const cIdx = children.indexOf(refNode);
+            if (cIdx === -1) children.push(n);
+            else children.splice(cIdx, 0, n);
+          }
+        }
+        return newNode;
+      },
+      removeChild(child) {
+        const cnIdx = childNodes.indexOf(child);
+        if (cnIdx !== -1) childNodes.splice(cnIdx, 1);
+        const cIdx = children.indexOf(child);
+        if (cIdx !== -1) children.splice(cIdx, 1);
+        child.parentElement = null;
+        child.parentNode = null;
+        return child;
+      },
+      get firstChild() {
+        return childNodes[0] || null;
+      },
       addEventListener(type, handler) {
         if (!listeners.has(type)) {
           listeners.set(type, []);
