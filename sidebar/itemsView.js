@@ -404,7 +404,7 @@ async function randomItem() {
   });
 
   if (selectedItem && selectedItem.url) {
-    await tabAdapter.openAdjacent(selectedItem.url);
     revealItem(selectedItem.id);
+    await tabAdapter.openAdjacent(selectedItem.url);
   }
 }
