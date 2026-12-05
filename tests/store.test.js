@@ -215,6 +215,49 @@ describe('CollectionStore (Collection Items, Tags & Actors)', () => {
       assert.deepStrictEqual(store.getTags(), ['KeepTag']);
       assert.deepStrictEqual(store.getItemById(item.id)?.tags, ['KeepTag']);
     });
+
+    it('preserves updatedAt on unaffected Collection Items during deleteTag and moves newly untagged items to Untagged scope', async () => {
+      await store.importData({
+        tags: ['Obsolete', 'Keep'],
+        items: [
+          {
+            id: 'affected-only-tag',
+            title: 'Only Obsolete Tag',
+            url: 'https://example.com/a',
+            tags: ['Obsolete'],
+            addDate: 1000,
+            updatedAt: 1000
+          },
+          {
+            id: 'unaffected-tagged',
+            title: 'Unaffected Tagged',
+            url: 'https://example.com/b',
+            tags: ['Keep'],
+            addDate: 2000,
+            updatedAt: 2000
+          },
+          {
+            id: 'unaffected-untagged',
+            title: 'Unaffected Untagged',
+            url: 'https://example.com/c',
+            tags: [],
+            addDate: 3000,
+            updatedAt: 3000
+          }
+        ]
+      });
+
+      assert.strictEqual(await store.deleteTag('Obsolete'), true);
+
+      assert.deepStrictEqual(store.getItemById('affected-only-tag')?.tags, []);
+      assert.ok(store.getItemById('affected-only-tag').updatedAt > 1000);
+      assert.strictEqual(store.getItemById('unaffected-tagged')?.updatedAt, 2000);
+      assert.strictEqual(store.getItemById('unaffected-untagged')?.updatedAt, 3000);
+      assert.deepStrictEqual(
+        store.queryItems({ untagged: true }).map(i => i.id),
+        ['unaffected-untagged', 'affected-only-tag']
+      );
+    });
   });
 
   describe('Query Interface (queryItems & getRandomItem)', () => {
@@ -386,6 +429,156 @@ describe('CollectionStore (Collection Items, Tags & Actors)', () => {
       unsubscribe();
       await store.addTag('IgnoredTag');
       assert.strictEqual(events.length, 2);
+    });
+  });
+
+  describe('Index Consistency & 10k-Item Scale', () => {
+    it('keeps lookups, Tag/Untagged scopes, Actor list, and search accurate across updates, deletes, duplicate identifiers, and external sync', async () => {
+      const itemA = await store.saveItem({
+        id: 'dup-a',
+        title: 'Alpha Guide',
+        url: 'https://example.com/alpha',
+        tags: ['AlphaTag'],
+        actors: ['Zoe', 'Amy'],
+        identifier: 'SHARED-01'
+      });
+      await store.saveItem({
+        id: 'dup-b',
+        title: 'Beta Guide',
+        url: 'https://example.com/beta',
+        tags: [],
+        actors: ['Ben'],
+        identifier: 'shared-01'
+      });
+
+      // Duplicate identifier with excludeId must still find the other Collection Item
+      assert.strictEqual(store.findItemByIdentifier('SHARED-01', 'dup-a')?.id, 'dup-b');
+      assert.strictEqual(store.findItemByIdentifier('SHARED-01', 'dup-b')?.id, 'dup-a');
+      assert.deepStrictEqual(store.queryItems({ identifier: 'shared-01' }).map(i => i.id).sort(), ['dup-a', 'dup-b']);
+
+      // getAllActors returns a defensive copy whose mutation does not corrupt cached Actors
+      const actorsSnapshot = store.getAllActors();
+      assert.deepStrictEqual(actorsSnapshot, ['Amy', 'Ben', 'Zoe']);
+      actorsSnapshot.push('CorruptedActor');
+      assert.deepStrictEqual(store.getAllActors(), ['Amy', 'Ben', 'Zoe']);
+
+      // Updating URL, tags (to Untagged), actors, title, and identifier updates all indexes
+      await store.saveItem({
+        id: itemA.id,
+        title: 'Gamma Handbook',
+        url: 'https://example.com/gamma',
+        tags: [],
+        actors: ['Cara'],
+        identifier: 'GAMMA-99'
+      });
+
+      assert.strictEqual(store.getItemByUrl('https://example.com/alpha'), undefined);
+      assert.strictEqual(store.getItemByUrl('https://example.com/gamma')?.id, 'dup-a');
+      assert.strictEqual(store.findItemByIdentifier('SHARED-01')?.id, 'dup-b');
+      assert.strictEqual(store.findItemByIdentifier('SHARED-01', 'dup-b'), null);
+      assert.strictEqual(store.findItemByIdentifier('gamma-99')?.id, 'dup-a');
+      assert.deepStrictEqual(store.queryItems({ tags: ['AlphaTag'] }), []);
+      assert.deepStrictEqual(store.queryItems({ untagged: true }).map(i => i.id).sort(), ['dup-a', 'dup-b']);
+      assert.deepStrictEqual(store.queryItems({ search: 'alpha' }), []);
+      assert.deepStrictEqual(store.queryItems({ search: 'gamma cara' }).map(i => i.id), ['dup-a']);
+      assert.deepStrictEqual(store.getAllActors(), ['Ben', 'Cara']);
+
+      // Deleting an item removes it from all indexes and updates Actors
+      await store.deleteItem('dup-a');
+      assert.strictEqual(store.getItemById('dup-a'), undefined);
+      assert.strictEqual(store.getItemByUrl('https://example.com/gamma'), undefined);
+      assert.strictEqual(store.findItemByIdentifier('gamma-99'), null);
+      assert.deepStrictEqual(store.queryItems({ untagged: true }).map(i => i.id), ['dup-b']);
+      assert.deepStrictEqual(store.getAllActors(), ['Ben']);
+
+      // External sync rebuilds all indexes cleanly
+      await adapter.set({
+        items: [
+          {
+            id: 'synced-1',
+            title: 'Synced Entry',
+            url: 'https://sync.example.com/1',
+            tags: ['Cloud'],
+            actors: ['Dana'],
+            identifier: 'SYNC-1',
+            addDate: 5000
+          }
+        ],
+        tags: ['Cloud']
+      });
+      assert.strictEqual(store.getItemById('dup-b'), undefined);
+      assert.strictEqual(store.getItemByUrl('https://sync.example.com/1')?.id, 'synced-1');
+      assert.strictEqual(store.findItemByIdentifier('sync-1')?.id, 'synced-1');
+      assert.deepStrictEqual(store.queryItems({ tags: ['Cloud'], search: 'synced dana' }).map(i => i.id), ['synced-1']);
+      assert.deepStrictEqual(store.getAllActors(), ['Dana']);
+    });
+
+    it('maintains accurate O(1) lookups, cached Actors, and sort-free queries on 10,000 Collection Items', async () => {
+      const total = 10000;
+      const items = new Array(total);
+      for (let i = 0; i < total; i++) {
+        items[i] = {
+          id: `item-${i}`,
+          title: `Collection Entry ${i}`,
+          url: `https://example.com/items/${i}`,
+          tags: i % 50 === 0 ? [] : [`Tag-${i % 10}`, `Group-${i % 5}`],
+          actors: [`Actor-${i % 20}`],
+          identifier: `ID-${i}`,
+          addDate: i * 10
+        };
+      }
+
+      await store.importData({
+        tags: ['Tag-0', 'Tag-1', 'Tag-2', 'Tag-3', 'Tag-4', 'Tag-5', 'Tag-6', 'Tag-7', 'Tag-8', 'Tag-9', 'Group-0', 'Group-1', 'Group-2', 'Group-3', 'Group-4'],
+        items
+      });
+
+      // Exact O(1) lookups
+      assert.strictEqual(store.getItemById('item-9999')?.title, 'Collection Entry 9999');
+      assert.strictEqual(store.getItemByUrl('https://example.com/items/5432')?.id, 'item-5432');
+      assert.strictEqual(store.findItemByIdentifier('id-7777')?.id, 'item-7777');
+      assert.strictEqual(store.findItemByIdentifier('id-7777', 'item-7777'), null);
+
+      // Cached sorted Actor list
+      assert.strictEqual(store.getAllActors().length, 20);
+      assert.strictEqual(store.getAllActors()[0], 'Actor-0');
+
+      // Default addDate desc and asc queries
+      const allDesc = store.queryItems();
+      assert.strictEqual(allDesc.length, total);
+      assert.strictEqual(allDesc[0].id, 'item-9999');
+      assert.strictEqual(allDesc[total - 1].id, 'item-0');
+
+      const allAsc = store.queryItems({ sortBy: 'addDate', sortOrder: 'asc' });
+      assert.strictEqual(allAsc[0].id, 'item-0');
+      assert.strictEqual(allAsc[total - 1].id, 'item-9999');
+
+      // Untagged and Tag intersection queries
+      const untagged = store.queryItems({ untagged: true });
+      assert.strictEqual(untagged.length, total / 50);
+      assert.strictEqual(untagged[0].id, 'item-9950');
+
+      const intersected = store.queryItems({ tags: ['Tag-1', 'Group-1'] });
+      assert.strictEqual(intersected.length, 1000);
+      assert.strictEqual(intersected[0].id, 'item-9991');
+
+      // Identifier + search + random queries
+      assert.deepStrictEqual(store.queryItems({ identifier: 'id-4321' }).map(i => i.id), ['item-4321']);
+      assert.deepStrictEqual(store.queryItems({ search: 'entry 8888 actor-8' }).map(i => i.id), ['item-8888']);
+      const randomMatch = store.getRandomItem({ tags: ['Tag-1', 'Group-1'] });
+      assert.ok(randomMatch && randomMatch.tags.includes('Tag-1') && randomMatch.tags.includes('Group-1'));
+
+      // Repeated hot-path calls must stay well within interactive budget
+      for (let i = 0; i < 100; i++) {
+        assert.strictEqual(store.getItemById(`item-${i * 97}`)?.id, `item-${i * 97}`);
+        assert.strictEqual(store.getItemByUrl(`https://example.com/items/${i * 97}`)?.id, `item-${i * 97}`);
+        assert.strictEqual(store.findItemByIdentifier(`id-${i * 97}`)?.id, `item-${i * 97}`);
+        assert.strictEqual(store.getAllActors().length, 20);
+      }
+      for (let i = 0; i < 10; i++) {
+        assert.strictEqual(store.queryItems({ search: 'entry 9999' }).length, 1);
+        assert.ok(store.getRandomItem({ untagged: true }));
+      }
     });
   });
 });

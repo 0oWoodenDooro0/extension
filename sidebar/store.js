@@ -111,12 +111,25 @@ export class CollectionStore {
     this.isLoaded = false;
     this.isPersisting = false;
 
+    // 內部索引結構 (Internal Indexes for O(1) lookups & sort-free queries)
+    this._byId = new Map();
+    this._byUrl = new Map();
+    this._byLowerIdentifier = new Map();
+    this._tagIndex = new Map();
+    this._untaggedSet = new Set();
+    this._searchIndex = new Map();
+    this._sortedByAddDateDesc = [];
+    this._actorsVersion = 0;
+    this._cachedActorsVersion = -1;
+    this._cachedActors = [];
+
     // 監聽外部/多視窗同步
     this.unsubscribeStorage = this.adapter.onChanged((changes) => {
       if (this.isPersisting) return;
       let changed = false;
       if (changes.items && changes.items.newValue) {
         this.items = changes.items.newValue;
+        this._rebuildIndexes();
         changed = true;
       }
       if (changes.tags && changes.tags.newValue) {
@@ -129,6 +142,123 @@ export class CollectionStore {
     });
   }
 
+  // --- 內部索引維護 (Internal Index Maintenance) ---
+
+  _normalizeIdentifier(identifier) {
+    if (!identifier || typeof identifier !== 'string') return '';
+    return identifier.trim().toLowerCase();
+  }
+
+  _buildSearchEntry(item) {
+    return {
+      title: item.title ? String(item.title).toLowerCase() : '',
+      url: item.url ? String(item.url).toLowerCase() : '',
+      actors: Array.isArray(item.actors)
+        ? item.actors.map(a => (a ? String(a).toLowerCase() : ''))
+        : [],
+      identifier: item.identifier ? String(item.identifier).toLowerCase() : ''
+    };
+  }
+
+  _addToIdentifierIndex(item) {
+    const cleanIdent = this._normalizeIdentifier(item.identifier);
+    if (!cleanIdent) return;
+    let bucket = this._byLowerIdentifier.get(cleanIdent);
+    if (!bucket) {
+      bucket = new Set();
+      this._byLowerIdentifier.set(cleanIdent, bucket);
+    }
+    bucket.add(item);
+  }
+
+  _removeFromIdentifierIndex(item, identifierValue) {
+    const cleanIdent = this._normalizeIdentifier(identifierValue);
+    if (!cleanIdent) return;
+    const bucket = this._byLowerIdentifier.get(cleanIdent);
+    if (!bucket) return;
+    bucket.delete(item);
+    if (bucket.size === 0) {
+      this._byLowerIdentifier.delete(cleanIdent);
+    }
+  }
+
+  _addToTagIndex(item) {
+    if (!Array.isArray(item.tags) || item.tags.length === 0) {
+      this._untaggedSet.add(item);
+      return;
+    }
+    for (const tag of item.tags) {
+      let bucket = this._tagIndex.get(tag);
+      if (!bucket) {
+        bucket = new Set();
+        this._tagIndex.set(tag, bucket);
+      }
+      bucket.add(item);
+    }
+  }
+
+  _removeFromTagIndex(item, tagsValue) {
+    if (!Array.isArray(tagsValue) || tagsValue.length === 0) {
+      this._untaggedSet.delete(item);
+      return;
+    }
+    for (const tag of tagsValue) {
+      const bucket = this._tagIndex.get(tag);
+      if (bucket) {
+        bucket.delete(item);
+        if (bucket.size === 0) {
+          this._tagIndex.delete(tag);
+        }
+      }
+    }
+  }
+
+  _insertSortedByAddDateDesc(item) {
+    const arr = this._sortedByAddDateDesc;
+    const targetDate = item.addDate || 0;
+    if (arr.length === 0 || targetDate > (arr[0].addDate || 0)) {
+      arr.unshift(item);
+      return;
+    }
+    let lo = 0;
+    let hi = arr.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((arr[mid].addDate || 0) >= targetDate) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    arr.splice(lo, 0, item);
+  }
+
+  _rebuildIndexes() {
+    this._byId.clear();
+    this._byUrl.clear();
+    this._byLowerIdentifier.clear();
+    this._tagIndex.clear();
+    this._untaggedSet.clear();
+    this._searchIndex.clear();
+
+    for (const item of this.items) {
+      if (item.id !== undefined) {
+        this._byId.set(item.id, item);
+      }
+      if (item.url !== undefined && !this._byUrl.has(item.url)) {
+        this._byUrl.set(item.url, item);
+      }
+      this._addToIdentifierIndex(item);
+      this._addToTagIndex(item);
+      this._searchIndex.set(item, this._buildSearchEntry(item));
+    }
+
+    this._sortedByAddDateDesc = [...this.items].sort(
+      (a, b) => (b.addDate || 0) - (a.addDate || 0)
+    );
+    this._actorsVersion++;
+  }
+
   /**
    * 載入儲存資料
    */
@@ -137,12 +267,14 @@ export class CollectionStore {
       const data = await this.adapter.get(['items', 'tags']);
       this.items = Array.isArray(data.items) ? data.items : [];
       this.tags = Array.isArray(data.tags) ? data.tags : [];
+      this._rebuildIndexes();
       this.isLoaded = true;
       return { items: this.items, tags: this.tags };
     } catch (err) {
       console.error('[CollectionStore] Failed to load data:', err);
       this.items = [];
       this.tags = [];
+      this._rebuildIndexes();
       this.isLoaded = true;
       return { items: [], tags: [] };
     }
@@ -195,11 +327,11 @@ export class CollectionStore {
   }
 
   getItemById(id) {
-    return this.items.find(i => i.id === id);
+    return this._byId.get(id);
   }
 
   getItemByUrl(url) {
-    return this.items.find(i => i.url === url);
+    return this._byUrl.get(url);
   }
 
   /**
@@ -209,16 +341,18 @@ export class CollectionStore {
    * @returns {Object|null} 匹配的 Collection Item 或 null
    */
   findItemByIdentifier(identifier, excludeId = null) {
-    if (!identifier || typeof identifier !== 'string') return null;
-    const clean = identifier.trim().toLowerCase();
+    const clean = this._normalizeIdentifier(identifier);
     if (!clean) return null;
 
+    const bucket = this._byLowerIdentifier.get(clean);
+    if (!bucket) return null;
+
     const exclude = excludeId ? String(excludeId).trim() : null;
-    return this.items.find(item => {
-      if (exclude && item.id === exclude) return false;
-      if (!item.identifier || typeof item.identifier !== 'string') return false;
-      return item.identifier.trim().toLowerCase() === clean;
-    }) || null;
+    for (const item of bucket) {
+      if (exclude && item.id === exclude) continue;
+      return item;
+    }
+    return null;
   }
 
   /**
@@ -232,53 +366,43 @@ export class CollectionStore {
   }
 
   getAllActors() {
-    const actorSet = new Set();
-    this.items.forEach(item => {
-      if (Array.isArray(item.actors)) {
-        item.actors.forEach(actor => {
-          if (actor && actor.trim()) {
-            actorSet.add(actor.trim());
+    if (this._cachedActorsVersion !== this._actorsVersion) {
+      const actorSet = new Set();
+      for (const item of this.items) {
+        if (Array.isArray(item.actors)) {
+          for (const actor of item.actors) {
+            if (actor && actor.trim()) {
+              actorSet.add(actor.trim());
+            }
           }
-        });
+        }
       }
-    });
-    return Array.from(actorSet).sort();
+      this._cachedActors = Array.from(actorSet).sort();
+      this._cachedActorsVersion = this._actorsVersion;
+    }
+    return [...this._cachedActors];
   }
 
-  /**
-   * 多維度查詢與過濾項目 (支援標籤交集、未分類、演員比對、全文模糊搜尋與排序)
-   */
-  queryItems(options = {}) {
+  _filterItems(options = {}, { preserveAddDateOrder = false, sortOrder = 'desc' } = {}) {
     const {
       tags = [],
       untagged = false,
       actor = '',
       actors = [],
-      search = '',
-      sortBy = 'addDate',
-      sortOrder = 'desc'
+      search = ''
     } = options;
 
-    let results = [...this.items];
-
-    // 1. 標籤與未分類過濾 (Tag & Untagged Scope)
     const isUntaggedRequested = untagged || (Array.isArray(tags) && tags.includes(UNTAGGED_TAG));
+    const activeTags = (!isUntaggedRequested && Array.isArray(tags))
+      ? tags.filter(t => t && t !== UNTAGGED_TAG)
+      : [];
 
-    if (isUntaggedRequested) {
-      results = results.filter(item => !item.tags || item.tags.length === 0);
-    } else if (Array.isArray(tags) && tags.length > 0) {
-      const activeTags = tags.filter(t => t && t !== UNTAGGED_TAG);
-      if (activeTags.length > 0) {
-        results = results.filter(item =>
-          Array.isArray(item.tags) && activeTags.every(t => item.tags.includes(t))
-        );
-      }
-    }
-
-    // 2. 演員過濾 (Actor Substring Match & Multi-actor intersection)
-    let filterActors = [];
+    const filterActors = [];
     if (Array.isArray(actors)) {
-      filterActors = actors.map(a => (a ? String(a).trim().toLowerCase() : '')).filter(Boolean);
+      for (const a of actors) {
+        const clean = a ? String(a).trim().toLowerCase() : '';
+        if (clean) filterActors.push(clean);
+      }
     }
     if (actor && typeof actor === 'string') {
       const cleanSingle = actor.trim().toLowerCase();
@@ -287,52 +411,148 @@ export class CollectionStore {
       }
     }
 
-    if (filterActors.length > 0) {
-      results = results.filter(item => {
-        const itemActors = Array.isArray(item.actors) ? item.actors : [];
-        return filterActors.every(target =>
-          itemActors.some(a => (a || '').toLowerCase().includes(target))
-        );
-      });
-    }
-
-    // 3. 全文搜尋 (Multi-term AND search across title, url, actors, identifier; excludes tags)
     const cleanSearch = (search || '').trim().toLowerCase();
-    if (cleanSearch) {
-      const searchTokens = cleanSearch.split(/\s+/);
-      results = results.filter(item => {
-        const title = item.title ? item.title.toLowerCase() : '';
-        const url = item.url ? item.url.toLowerCase() : '';
-        const itemActors = Array.isArray(item.actors)
-          ? item.actors.map(a => (a || '').toLowerCase())
-          : [];
-        const identifier = item.identifier ? item.identifier.toLowerCase() : '';
-        return searchTokens.every(token =>
-          title.includes(token) ||
-          url.includes(token) ||
-          itemActors.some(a => a.includes(token)) ||
-          identifier.includes(token)
-        );
-      });
+    const searchTokens = cleanSearch ? cleanSearch.split(/\s+/) : [];
+    const cleanIdent = options.identifier ? String(options.identifier).trim().toLowerCase() : '';
+
+    // 選擇最小的候選集合 (Candidate Set Narrowing)
+    let candidateSet = null;
+    let identBucket = null;
+    if (cleanIdent) {
+      identBucket = this._byLowerIdentifier.get(cleanIdent);
+      if (!identBucket || identBucket.size === 0) return [];
+      candidateSet = identBucket;
     }
 
-    // 4. Identifier 精確比對過濾
-    if (options.identifier) {
-      const cleanIdent = String(options.identifier).trim().toLowerCase();
-      results = results.filter(item =>
-        item.identifier && typeof item.identifier === 'string' && item.identifier.trim().toLowerCase() === cleanIdent
-      );
-    }
-
-    // 5. 排序 (Sorting)
-    results.sort((a, b) => {
-      let valA = a[sortBy];
-      let valB = b[sortBy];
-
-      if (sortBy === 'addDate') {
-        valA = valA || 0;
-        valB = valB || 0;
+    if (isUntaggedRequested) {
+      if (this._untaggedSet.size === 0) return [];
+      if (!candidateSet || this._untaggedSet.size < candidateSet.size) {
+        candidateSet = this._untaggedSet;
       }
+    }
+
+    const tagBuckets = [];
+    for (const tag of activeTags) {
+      const bucket = this._tagIndex.get(tag);
+      if (!bucket || bucket.size === 0) return [];
+      tagBuckets.push(bucket);
+      if (!candidateSet || bucket.size < candidateSet.size) {
+        candidateSet = bucket;
+      }
+    }
+
+    const hasAdditionalChecks =
+      (identBucket && identBucket !== candidateSet) ||
+      (isUntaggedRequested && this._untaggedSet !== candidateSet) ||
+      tagBuckets.some(b => b !== candidateSet) ||
+      filterActors.length > 0 ||
+      searchTokens.length > 0;
+
+    const matches = (item) => {
+      if (identBucket && identBucket !== candidateSet && !identBucket.has(item)) {
+        return false;
+      }
+      if (isUntaggedRequested && this._untaggedSet !== candidateSet && !this._untaggedSet.has(item)) {
+        return false;
+      }
+      for (const bucket of tagBuckets) {
+        if (bucket !== candidateSet && !bucket.has(item)) {
+          return false;
+        }
+      }
+      if (filterActors.length > 0 || searchTokens.length > 0) {
+        const entry = this._searchIndex.get(item);
+        if (filterActors.length > 0) {
+          for (const target of filterActors) {
+            if (!entry.actors.some(a => a.includes(target))) {
+              return false;
+            }
+          }
+        }
+        if (searchTokens.length > 0) {
+          for (const token of searchTokens) {
+            if (
+              !entry.title.includes(token) &&
+              !entry.url.includes(token) &&
+              !entry.actors.some(a => a.includes(token)) &&
+              !entry.identifier.includes(token)
+            ) {
+              return false;
+            }
+          }
+        }
+      }
+      return true;
+    };
+
+    if (preserveAddDateOrder) {
+      const sorted = this._sortedByAddDateDesc;
+      if (!candidateSet && !hasAdditionalChecks) {
+        return sortOrder === 'asc' ? [...sorted].reverse() : [...sorted];
+      }
+      // 當候選集合遠小於全量時，先過濾候選集再對小型結果排序
+      if (candidateSet && candidateSet.size * 4 < sorted.length) {
+        const results = [];
+        for (const item of candidateSet) {
+          if (!hasAdditionalChecks || matches(item)) {
+            results.push(item);
+          }
+        }
+        results.sort((a, b) => {
+          const diff = (a.addDate || 0) - (b.addDate || 0);
+          return sortOrder === 'asc' ? diff : -diff;
+        });
+        return results;
+      }
+      // 否則直接依預排序陣列單趟過濾 (Sort-Free)
+      const results = [];
+      if (sortOrder === 'asc') {
+        for (let i = sorted.length - 1; i >= 0; i--) {
+          const item = sorted[i];
+          if (candidateSet && !candidateSet.has(item)) continue;
+          if (!hasAdditionalChecks || matches(item)) {
+            results.push(item);
+          }
+        }
+      } else {
+        for (let i = 0; i < sorted.length; i++) {
+          const item = sorted[i];
+          if (candidateSet && !candidateSet.has(item)) continue;
+          if (!hasAdditionalChecks || matches(item)) {
+            results.push(item);
+          }
+        }
+      }
+      return results;
+    }
+
+    const source = candidateSet || this.items;
+    if (!hasAdditionalChecks) {
+      return Array.from(source);
+    }
+    const results = [];
+    for (const item of source) {
+      if (matches(item)) {
+        results.push(item);
+      }
+    }
+    return results;
+  }
+
+  /**
+   * 多維度查詢與過濾項目 (支援標籤交集、未分類、演員比對、全文模糊搜尋與排序)
+   */
+  queryItems(options = {}) {
+    const { sortBy = 'addDate', sortOrder = 'desc' } = options;
+
+    if (sortBy === 'addDate') {
+      return this._filterItems(options, { preserveAddDateOrder: true, sortOrder });
+    }
+
+    const results = this._filterItems(options, { preserveAddDateOrder: false });
+    results.sort((a, b) => {
+      const valA = a[sortBy];
+      const valB = b[sortBy];
 
       if (valA < valB) return sortOrder === 'asc' ? -1 : 1;
       if (valA > valB) return sortOrder === 'asc' ? 1 : -1;
@@ -346,7 +566,7 @@ export class CollectionStore {
    * 根據查詢條件隨機取得一個項目 (無匹配項目時回傳 null)
    */
   getRandomItem(options = {}) {
-    const matchedItems = this.queryItems(options);
+    const matchedItems = this._filterItems(options, { preserveAddDateOrder: false });
     if (matchedItems.length === 0) {
       return null;
     }
@@ -375,10 +595,14 @@ export class CollectionStore {
     const now = Date.now();
 
     let targetItem = id
-      ? this.items.find(i => i.id === id)
-      : this.items.find(i => i.url === cleanUrl);
+      ? this._byId.get(id)
+      : this._byUrl.get(cleanUrl);
 
     if (targetItem) {
+      const oldUrl = targetItem.url;
+      const oldTags = targetItem.tags;
+      const oldIdentifier = targetItem.identifier;
+
       // 編輯更新現有項目
       targetItem.title = cleanTitle;
       targetItem.url = cleanUrl;
@@ -389,6 +613,21 @@ export class CollectionStore {
         targetItem.identifier = cleanIdentifier;
       }
       targetItem.updatedAt = now;
+
+      if (oldUrl !== cleanUrl) {
+        if (this._byUrl.get(oldUrl) === targetItem) {
+          this._byUrl.delete(oldUrl);
+        }
+        this._byUrl.set(cleanUrl, targetItem);
+      }
+      if (cleanIdentifier !== undefined && oldIdentifier !== cleanIdentifier) {
+        this._removeFromIdentifierIndex(targetItem, oldIdentifier);
+        this._addToIdentifierIndex(targetItem);
+      }
+      this._removeFromTagIndex(targetItem, oldTags);
+      this._addToTagIndex(targetItem);
+      this._searchIndex.set(targetItem, this._buildSearchEntry(targetItem));
+      this._actorsVersion++;
     } else {
       // 建立全新項目
       targetItem = {
@@ -403,6 +642,15 @@ export class CollectionStore {
         identifier: cleanIdentifier !== undefined ? cleanIdentifier : null
       };
       this.items.push(targetItem);
+      this._byId.set(targetItem.id, targetItem);
+      if (!this._byUrl.has(targetItem.url)) {
+        this._byUrl.set(targetItem.url, targetItem);
+      }
+      this._addToIdentifierIndex(targetItem);
+      this._addToTagIndex(targetItem);
+      this._searchIndex.set(targetItem, this._buildSearchEntry(targetItem));
+      this._insertSortedByAddDateDesc(targetItem);
+      this._actorsVersion++;
     }
 
     await this.persist();
@@ -414,12 +662,29 @@ export class CollectionStore {
    * 刪除項目
    */
   async deleteItem(id) {
-    const index = this.items.findIndex(i => i.id === id);
-    if (index === -1) return false;
+    const targetItem = this._byId.get(id);
+    if (!targetItem) return false;
 
-    const [deletedItem] = this.items.splice(index, 1);
+    const index = this.items.indexOf(targetItem);
+    if (index !== -1) {
+      this.items.splice(index, 1);
+    }
+    const sortedIndex = this._sortedByAddDateDesc.indexOf(targetItem);
+    if (sortedIndex !== -1) {
+      this._sortedByAddDateDesc.splice(sortedIndex, 1);
+    }
+
+    this._byId.delete(targetItem.id);
+    if (this._byUrl.get(targetItem.url) === targetItem) {
+      this._byUrl.delete(targetItem.url);
+    }
+    this._removeFromIdentifierIndex(targetItem, targetItem.identifier);
+    this._removeFromTagIndex(targetItem, targetItem.tags);
+    this._searchIndex.delete(targetItem);
+    this._actorsVersion++;
+
     await this.persist();
-    this.notify({ type: 'itemDeleted', item: deletedItem });
+    this.notify({ type: 'itemDeleted', item: targetItem });
     return true;
   }
 
@@ -455,14 +720,22 @@ export class CollectionStore {
     // 1. 更新標籤陣列
     this.tags[tagIndex] = cleanNew;
 
-    // 2. 串聯更新所有項目
+    // 2. 串聯更新所有包含此標籤的項目
     const now = Date.now();
-    this.items.forEach(item => {
-      if (Array.isArray(item.tags) && item.tags.includes(cleanOld)) {
+    const affected = this._tagIndex.get(cleanOld);
+    if (affected) {
+      this._tagIndex.delete(cleanOld);
+      let targetBucket = this._tagIndex.get(cleanNew);
+      if (!targetBucket) {
+        targetBucket = new Set();
+        this._tagIndex.set(cleanNew, targetBucket);
+      }
+      for (const item of affected) {
         item.tags = item.tags.map(t => (t === cleanOld ? cleanNew : t));
         item.updatedAt = now;
+        targetBucket.add(item);
       }
-    });
+    }
 
     await this.persist();
     this.notify({ type: 'tagRenamed', oldTag: cleanOld, newTag: cleanNew });
@@ -479,14 +752,19 @@ export class CollectionStore {
     // 1. 從標籤陣列中移除
     this.tags = this.tags.filter(t => t !== cleanName);
 
-    // 2. 串聯從所有項目中移除
+    // 2. 串聯從所有包含此標籤的項目中移除
     const now = Date.now();
-    this.items.forEach(item => {
-      if (Array.isArray(item.tags)) {
+    const affected = this._tagIndex.get(cleanName);
+    if (affected) {
+      this._tagIndex.delete(cleanName);
+      for (const item of affected) {
         item.tags = item.tags.filter(t => t !== cleanName);
         item.updatedAt = now;
+        if (item.tags.length === 0) {
+          this._untaggedSet.add(item);
+        }
       }
-    });
+    }
 
     await this.persist();
     this.notify({ type: 'tagDeleted', tag: cleanName });
@@ -536,6 +814,7 @@ export class CollectionStore {
 
     this.items = data.items;
     this.tags = data.tags;
+    this._rebuildIndexes();
     await this.persist();
     this.notify({ type: 'imported' });
     return true;
@@ -544,22 +823,6 @@ export class CollectionStore {
 
 // 預設全域 Singleton 實例
 export const collectionStore = new CollectionStore();
-
-// 向後相容 state 物件 (Getter 代理，確保現有程式碼過渡平滑)
-export const state = {
-  get items() {
-    return collectionStore.items;
-  },
-  set items(val) {
-    collectionStore.items = val;
-  },
-  get tags() {
-    return collectionStore.tags;
-  },
-  set tags(val) {
-    collectionStore.tags = val;
-  }
-};
 
 // 向後相容匯出函式
 export function loadData() {
