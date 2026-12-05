@@ -106,11 +106,20 @@
         }
 
         .list {
+            flex: 1 1 0;
             list-style: none;
             display: flex;
             flex-direction: column;
             gap: 10px;
             overflow-anchor: none;
+        }
+        .viewport-spacer {
+            flex-shrink: 0;
+            list-style: none;
+            pointer-events: none;
+            padding: 0;
+            margin: 0;
+            border: 0;
         }
 
         /* Custom Dark Scrollbars */

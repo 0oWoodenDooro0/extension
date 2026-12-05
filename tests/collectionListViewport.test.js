@@ -246,45 +246,50 @@ describe('CollectionListViewport', () => {
       const items = makeItems(10000);
       viewport.setItems(items);
 
-      assert.ok(container.children.length > 0, 'Should render visible Collection Items');
+      const initialCards = container.querySelectorAll('.listItem');
+      assert.ok(initialCards.length > 0, 'Should render visible Collection Items');
       assert.ok(
-        container.children.length < 40,
-        `Expected O(viewport) rendered cards (<40), got ${container.children.length}`
+        initialCards.length < 40,
+        `Expected O(viewport) rendered cards (<40), got ${initialCards.length}`
       );
-      assert.strictEqual(container.children[0].dataset.id, 'item-0');
+      assert.strictEqual(initialCards[0].dataset.id, 'item-0');
+      assert.strictEqual(container.style.paddingTop, undefined, 'Must not mutate flex container paddingTop');
+      assert.strictEqual(container.style.paddingBottom, undefined, 'Must not mutate flex container paddingBottom');
+
+      const bottomSpacer = container.children.find(n => n.dataset.spacer === 'bottom');
       assert.ok(
-        parseFloat(container.style.paddingBottom) > 500000,
-        'Should apply bottom spacer padding proportional to remaining items'
+        bottomSpacer && parseFloat(bottomSpacer.style.height) > 500000,
+        'Should mount a bottom spacer element proportional to remaining items so scrollbar reaches the bottom immediately'
       );
 
       // Scroll deep into the 10,000-item list
       container.scrollTop = 500000;
       container.dispatchEvent({ type: 'scroll' });
 
-      assert.ok(container.children.length > 0 && container.children.length < 40);
-      assert.notStrictEqual(container.children[0].dataset.id, 'item-0');
+      const scrolledCards = container.querySelectorAll('.listItem');
+      assert.ok(scrolledCards.length > 0 && scrolledCards.length < 40);
+      assert.notStrictEqual(scrolledCards[0].dataset.id, 'item-0');
+      const topSpacer = container.children.find(n => n.dataset.spacer === 'top');
       assert.ok(
-        parseFloat(container.style.paddingTop) > 400000,
-        'Should apply top spacer padding after scrolling down'
+        topSpacer && parseFloat(topSpacer.style.height) > 400000,
+        'Should mount a top spacer element after scrolling down'
       );
 
       viewport.destroy();
     });
 
-    it('clears rendered nodes and spacer padding when setItems receives an empty list', () => {
+    it('clears rendered nodes and spacer elements when setItems receives an empty list', () => {
       const doc = createFakeDocument();
       const container = doc.createElement('ul');
       container.clientHeight = 600;
       const viewport = createCollectionListViewport({ container, doc });
 
       viewport.setItems(makeItems(500));
-      assert.ok(container.children.length > 0);
-      assert.ok(parseFloat(container.style.paddingBottom) > 0);
+      assert.ok(container.querySelectorAll('.listItem').length > 0);
+      assert.ok(container.children.find(n => n.dataset.spacer === 'bottom'));
 
       viewport.setItems([]);
       assert.strictEqual(container.children.length, 0);
-      assert.strictEqual(container.style.paddingTop, '');
-      assert.strictEqual(container.style.paddingBottom, '');
 
       viewport.destroy();
     });
@@ -338,8 +343,8 @@ describe('CollectionListViewport', () => {
         'Overlapping Collection Item image must be reused without re-decoding on scroll'
       );
 
-      // Verify rendered children remain strictly ordered by item index
-      const ids = container.children.map(n => Number(n.dataset.id.replace('item-', '')));
+      // Verify rendered cards remain strictly ordered by item index
+      const ids = container.querySelectorAll('.listItem').map(n => Number(n.dataset.id.replace('item-', '')));
       for (let i = 1; i < ids.length; i++) {
         assert.strictEqual(ids[i], ids[i - 1] + 1, 'Rendered nodes must remain contiguous and ordered');
       }
@@ -482,18 +487,22 @@ describe('CollectionListViewport', () => {
       viewport.destroy();
     });
 
-    it('re-centers scroll after measuring real rendered heights and aligns mounted node via scrollIntoView on jump', (t) => {
+    it('re-centers scroll exclusively within container without calling scrollIntoView on ancestor views', (t) => {
       t.mock.timers.enable({ apis: ['setTimeout'] });
       const doc = createFakeDocument();
       const originalCreateElement = doc.createElement.bind(doc);
       doc.createElement = (tag) => {
         const node = originalCreateElement(tag);
-        if (tag === 'li') node.offsetHeight = 200; // Real height differs from estimate (142 / 84)
+        if (tag === 'li') {
+          node.offsetHeight = 200; // Real height differs from estimate (142 / 84)
+          node.getBoundingClientRect = () => ({ top: 450, height: 200 });
+        }
         return node;
       };
 
       const container = doc.createElement('ul');
       container.clientHeight = 600;
+      container.getBoundingClientRect = () => ({ top: 100, height: 600 });
       const viewport = createCollectionListViewport({ container, doc, overscan: 4 });
 
       viewport.setItems(makeItems(500));
@@ -504,32 +513,34 @@ describe('CollectionListViewport', () => {
       assert.ok(targetNode, 'Target item-250 should be mounted');
       assert.strictEqual(targetNode.classList.contains('highlighted'), true);
 
-      // Verify scrollIntoView was invoked on the mounted node for pixel-accurate centering
-      assert.ok(
-        Array.isArray(targetNode._scrollIntoViewCalls) && targetNode._scrollIntoViewCalls.length >= 1,
-        'Should invoke scrollIntoView on the mounted target node'
+      // Must NOT invoke scrollIntoView (which scrolls overflow:hidden ancestors and hides the fixed toolbar)
+      assert.strictEqual(
+        targetNode._scrollIntoViewCalls,
+        undefined,
+        'Must not call scrollIntoView so ancestor overflow:hidden views and fixed toolbar stay intact'
       );
-      assert.deepStrictEqual(targetNode._scrollIntoViewCalls[0], {
-        behavior: 'instant',
-        block: 'center'
-      });
 
       viewport.destroy();
     });
 
-    it('updates spacers before replacing children on far jump so browser scrollTop clamping cannot reset scroll position', (t) => {
+    it('updates spacer elements before removing old cards on far jump so browser scrollTop clamping cannot reset scroll position', (t) => {
       t.mock.timers.enable({ apis: ['setTimeout'] });
       const doc = createFakeDocument();
       const container = doc.createElement('ul');
       container.clientHeight = 600;
 
-      // Simulate browser clamping scrollTop whenever innerHTML = '' empties children before spacers are set
+      // Simulate browser clamping scrollTop whenever scrollHeight shrinks
       let currentScrollTop = 0;
       const computeScrollHeight = () => {
-        const pt = parseFloat(container.style.paddingTop) || 0;
-        const pb = parseFloat(container.style.paddingBottom) || 0;
-        const childrenHeight = container.children.length * 110;
-        return pt + pb + childrenHeight;
+        let total = 24;
+        for (const child of container.children) {
+          if (child.dataset.spacer) {
+            total += parseFloat(child.style.height) || 0;
+          } else {
+            total += 110;
+          }
+        }
+        return total;
       };
       Object.defineProperty(container, 'scrollTop', {
         get() {
@@ -540,19 +551,15 @@ describe('CollectionListViewport', () => {
           currentScrollTop = Math.max(0, Math.min(maxScroll, val));
         }
       });
-      const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(container, 'innerHTML');
-      Object.defineProperty(container, 'innerHTML', {
-        get() {
-          return origInnerHtmlDesc.get.call(this);
-        },
-        set(val) {
-          origInnerHtmlDesc.set.call(this, val);
-          const maxScroll = Math.max(0, computeScrollHeight() - container.clientHeight);
-          if (currentScrollTop > maxScroll) {
-            currentScrollTop = maxScroll;
-          }
+      const origRemoveChild = container.removeChild.bind(container);
+      container.removeChild = (child) => {
+        const res = origRemoveChild(child);
+        const maxScroll = Math.max(0, computeScrollHeight() - container.clientHeight);
+        if (currentScrollTop > maxScroll) {
+          currentScrollTop = maxScroll;
         }
-      });
+        return res;
+      };
 
       const viewport = createCollectionListViewport({ container, doc, overscan: 4 });
       viewport.setItems(makeItems(1000));
