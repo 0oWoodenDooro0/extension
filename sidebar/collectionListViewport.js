@@ -276,9 +276,9 @@ export function createCollectionListViewport({
     renderWindow(true);
 
     const mountedNode = renderedNodesById.get(itemId);
-    if (mountedNode && typeof mountedNode.querySelector === 'function') {
+    if (mountedNode) {
       const img = mountedNode.querySelector('img');
-      if (img && img.complete === false && typeof img.addEventListener === 'function') {
+      if (img && img.complete === false) {
         const onImageLoad = () => {
           if (highlightedId !== itemId) return;
           const currentIdx = itemIndexById.get(itemId);
@@ -292,9 +292,7 @@ export function createCollectionListViewport({
         };
         img.addEventListener('load', onImageLoad, { once: true });
         imageLoadCleanup = () => {
-          if (typeof img.removeEventListener === 'function') {
-            img.removeEventListener('load', onImageLoad);
-          }
+          img.removeEventListener('load', onImageLoad);
         };
       }
     }
@@ -313,22 +311,19 @@ export function createCollectionListViewport({
   }
 
   function handleClick(e) {
-    const tagEl = e.target && typeof e.target.closest === 'function'
-      ? e.target.closest('.item-tag')
-      : null;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const tagEl = target.closest('.item-tag');
     if (tagEl) {
-      if (typeof e.stopPropagation === 'function') {
-        e.stopPropagation();
-      }
+      e.stopPropagation();
       if (onTagClick) {
         onTagClick(tagEl.dataset.tag, e);
       }
       return;
     }
 
-    const li = e.target && typeof e.target.closest === 'function'
-      ? e.target.closest('.listItem')
-      : null;
+    const li = target.closest('.listItem');
     if (li && onItemClick) {
       const idx = itemIndexById.get(li.dataset.id);
       if (idx !== undefined) {
@@ -338,13 +333,12 @@ export function createCollectionListViewport({
   }
 
   function handleContextMenu(e) {
-    const li = e.target && typeof e.target.closest === 'function'
-      ? e.target.closest('.listItem')
-      : null;
+    const target = e.target;
+    if (!target || typeof target.closest !== 'function') return;
+
+    const li = target.closest('.listItem');
     if (li) {
-      if (typeof e.preventDefault === 'function') {
-        e.preventDefault();
-      }
+      e.preventDefault();
       if (onItemContextMenu) {
         const idx = itemIndexById.get(li.dataset.id);
         if (idx !== undefined) {
