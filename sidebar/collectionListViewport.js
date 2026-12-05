@@ -6,7 +6,7 @@ const LIST_PADDING = 12;
 const DEFAULT_VIEWPORT_HEIGHT = 600;
 const ESTIMATED_IMAGE_ITEM_HEIGHT = 142;
 const ESTIMATED_TEXT_ITEM_HEIGHT = 84;
-const DEFAULT_OVERSCAN = 6;
+const DEFAULT_OVERSCAN = 15;
 const DEFAULT_HIGHLIGHT_DURATION = 3000;
 
 function estimateItemHeight(item) {
@@ -176,42 +176,119 @@ export function createCollectionListViewport({
       return;
     }
 
-    renderedStart = start;
-    renderedEnd = end;
-    renderedNodesById = new Map();
-
-    container.innerHTML = '';
-    updateSpacers(start, end);
+    const canReconcile =
+      !force &&
+      renderedNodesById.size > 0 &&
+      renderedStart !== -1 &&
+      start <= renderedEnd &&
+      end >= renderedStart;
 
     if (items.length === 0 || end < start) {
+      renderedStart = start;
+      renderedEnd = end;
+      renderedNodesById = new Map();
+      container.innerHTML = '';
+      updateSpacers(start, end);
       return;
     }
 
-    const fragment = doc.createDocumentFragment();
-    for (let i = start; i <= end; i++) {
-      const item = items[i];
-      const node = renderItemElement(item, doc);
-      if (highlightedId !== null && item.id === highlightedId) {
-        node.classList.add('highlighted');
-      }
-      renderedNodesById.set(item.id, node);
-      fragment.appendChild(node);
-    }
-    container.appendChild(fragment);
+    const newlyMounted = [];
 
-    // Opportunistically record real rendered heights in browser environments
+    if (canReconcile) {
+      const nextIds = new Set();
+      for (let i = start; i <= end; i++) {
+        nextIds.add(items[i].id);
+      }
+
+      // Remove only nodes that scrolled out of [start, end]
+      for (const [id, node] of renderedNodesById.entries()) {
+        if (!nextIds.has(id)) {
+          container.removeChild(node);
+          renderedNodesById.delete(id);
+        }
+      }
+
+      // Reconcile [start, end] in-place without detaching surviving nodes
+      const nextNodesById = new Map();
+      let cursorIndex = 0;
+      for (let i = start; i <= end; i++) {
+        const item = items[i];
+        let node = renderedNodesById.get(item.id);
+        if (node) {
+          if (highlightedId !== null && item.id === highlightedId) {
+            node.classList.add('highlighted');
+          } else {
+            node.classList.remove('highlighted');
+          }
+          // Existing surviving node stays in place; advance cursor past it
+          const currentAtCursor = container.children[cursorIndex];
+          if (currentAtCursor !== node) {
+            container.insertBefore(node, currentAtCursor || null);
+          }
+        } else {
+          node = renderItemElement(item, doc);
+          if (highlightedId !== null && item.id === highlightedId) {
+            node.classList.add('highlighted');
+          }
+          const refNode = container.children[cursorIndex] || null;
+          if (refNode) {
+            container.insertBefore(node, refNode);
+          } else {
+            container.appendChild(node);
+          }
+          newlyMounted.push({ index: i, item, node });
+        }
+        nextNodesById.set(item.id, node);
+        cursorIndex++;
+      }
+
+      renderedStart = start;
+      renderedEnd = end;
+      renderedNodesById = nextNodesById;
+      updateSpacers(start, end);
+    } else {
+      renderedStart = start;
+      renderedEnd = end;
+      renderedNodesById = new Map();
+
+      // Apply target spacers before clearing children so the browser does not clamp scrollTop
+      updateSpacers(start, end);
+      container.innerHTML = '';
+
+      const fragment = doc.createDocumentFragment();
+      for (let i = start; i <= end; i++) {
+        const item = items[i];
+        const node = renderItemElement(item, doc);
+        if (highlightedId !== null && item.id === highlightedId) {
+          node.classList.add('highlighted');
+        }
+        renderedNodesById.set(item.id, node);
+        newlyMounted.push({ index: i, item, node });
+        fragment.appendChild(node);
+      }
+      container.appendChild(fragment);
+    }
+
+    // Opportunistically record real rendered heights for newly mounted nodes
+    const firstVisible = findFirstVisibleIndex(Math.max(0, container.scrollTop || 0));
     let heightsChanged = false;
-    for (let i = start; i <= end; i++) {
-      const item = items[i];
-      const node = renderedNodesById.get(item.id);
-      if (node && node.offsetHeight > 0 && node.offsetHeight !== heights[i]) {
+    let aboveViewportDelta = 0;
+    for (const { index, item, node } of newlyMounted) {
+      if (node && node.offsetHeight > 0 && node.offsetHeight !== heights[index]) {
+        const delta = node.offsetHeight - heights[index];
         measuredHeights.set(item.id, node.offsetHeight);
+        if (canReconcile && index < firstVisible) {
+          aboveViewportDelta += delta;
+        }
         heightsChanged = true;
       }
     }
     if (heightsChanged) {
       rebuildMetrics();
       updateSpacers(renderedStart, renderedEnd);
+      if (aboveViewportDelta !== 0) {
+        container.scrollTop = Math.max(0, (container.scrollTop || 0) + aboveViewportDelta);
+      }
     }
   }
 
@@ -240,9 +317,9 @@ export function createCollectionListViewport({
 
   function centerScrollOnIndex(index) {
     const viewportHeight = getViewportHeight();
-    const itemTop = offsets[index];
+    const itemTop = LIST_PADDING + offsets[index];
     const itemHeight = heights[index];
-    const maxScrollTop = Math.max(0, totalHeight - viewportHeight);
+    const maxScrollTop = Math.max(0, totalHeight + LIST_PADDING * 2 - viewportHeight);
     const centered = itemTop - (viewportHeight - itemHeight) / 2;
     container.scrollTop = Math.max(0, Math.min(maxScrollTop, centered));
   }
@@ -274,9 +351,12 @@ export function createCollectionListViewport({
     highlightedId = itemId;
     centerScrollOnIndex(index);
     renderWindow(true);
+    centerScrollOnIndex(index);
+    renderWindow(false);
 
     const mountedNode = renderedNodesById.get(itemId);
     if (mountedNode) {
+      mountedNode.scrollIntoView({ behavior: 'instant', block: 'center' });
       const img = mountedNode.querySelector('img');
       if (img && img.complete === false) {
         const onImageLoad = () => {
@@ -288,7 +368,11 @@ export function createCollectionListViewport({
             rebuildMetrics();
           }
           centerScrollOnIndex(currentIdx);
-          renderWindow(true);
+          renderWindow(false);
+          const refreshedNode = renderedNodesById.get(itemId);
+          if (refreshedNode) {
+            refreshedNode.scrollIntoView({ behavior: 'instant', block: 'center' });
+          }
         };
         img.addEventListener('load', onImageLoad, { once: true });
         imageLoadCleanup = () => {

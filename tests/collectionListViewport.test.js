@@ -58,9 +58,50 @@ function createFakeElement(tagName, doc) {
         child.children = [];
         return child;
       }
+      if (child.parentNode === this) {
+        const existingIdx = this.children.indexOf(child);
+        if (existingIdx !== -1) this.children.splice(existingIdx, 1);
+      }
       child.parentNode = this;
       this.children.push(child);
       return child;
+    },
+    insertBefore(newNode, refNode) {
+      if (!refNode) {
+        return this.appendChild(newNode);
+      }
+      const nodesToInsert = newNode.tagName === '#DOCUMENT-FRAGMENT'
+        ? newNode.children.splice(0)
+        : [newNode];
+      for (const n of nodesToInsert) {
+        if (n.parentNode === this) {
+          const existingIdx = this.children.indexOf(n);
+          if (existingIdx !== -1) this.children.splice(existingIdx, 1);
+        }
+        const refIdx = this.children.indexOf(refNode);
+        n.parentNode = this;
+        if (refIdx === -1) {
+          this.children.push(n);
+        } else {
+          this.children.splice(refIdx, 0, n);
+        }
+      }
+      return newNode;
+    },
+    removeChild(child) {
+      const idx = this.children.indexOf(child);
+      if (idx !== -1) {
+        this.children.splice(idx, 1);
+        child.parentNode = null;
+      }
+      return child;
+    },
+    get firstChild() {
+      return this.children[0] || null;
+    },
+    scrollIntoView(opts) {
+      this._scrollIntoViewCalls = this._scrollIntoViewCalls || [];
+      this._scrollIntoViewCalls.push(opts);
     },
     addEventListener(type, handler, opts) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -268,6 +309,43 @@ describe('CollectionListViewport', () => {
 
       viewport.destroy();
     });
+
+    it('reuses existing DOM nodes and images in-place when scrolling shifts the rendered window', () => {
+      const doc = createFakeDocument();
+      const container = doc.createElement('ul');
+      container.clientHeight = 600;
+      const viewport = createCollectionListViewport({ container, doc, overscan: 6 });
+
+      viewport.setItems(makeItems(100));
+      const overlappingItem = container.children.find(n => n.dataset.id === 'item-9');
+      assert.ok(overlappingItem, 'item-9 should be mounted in the initial window');
+      const overlappingImg = overlappingItem.querySelector('img');
+      assert.ok(overlappingImg, 'item-9 should have an image element');
+
+      // Scroll down enough to shift [start, end] while keeping item-9 inside the window
+      container.scrollTop = 900;
+      container.dispatchEvent({ type: 'scroll' });
+
+      const afterScrollNode = container.children.find(n => n.dataset.id === 'item-9');
+      assert.strictEqual(
+        afterScrollNode,
+        overlappingItem,
+        'Overlapping Collection Item DOM node must be reused without recreation on scroll'
+      );
+      assert.strictEqual(
+        afterScrollNode.querySelector('img'),
+        overlappingImg,
+        'Overlapping Collection Item image must be reused without re-decoding on scroll'
+      );
+
+      // Verify rendered children remain strictly ordered by item index
+      const ids = container.children.map(n => Number(n.dataset.id.replace('item-', '')));
+      for (let i = 1; i < ids.length; i++) {
+        assert.strictEqual(ids[i], ids[i - 1] + 1, 'Rendered nodes must remain contiguous and ordered');
+      }
+
+      viewport.destroy();
+    });
   });
 
   describe('Single-Container Event Delegation', () => {
@@ -400,6 +478,89 @@ describe('CollectionListViewport', () => {
       img.dispatchEvent({ type: 'load' });
 
       assert.notStrictEqual(container.scrollTop, initialScrollTop, 'Should re-center scroll after image load changes card height');
+
+      viewport.destroy();
+    });
+
+    it('re-centers scroll after measuring real rendered heights and aligns mounted node via scrollIntoView on jump', (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const doc = createFakeDocument();
+      const originalCreateElement = doc.createElement.bind(doc);
+      doc.createElement = (tag) => {
+        const node = originalCreateElement(tag);
+        if (tag === 'li') node.offsetHeight = 200; // Real height differs from estimate (142 / 84)
+        return node;
+      };
+
+      const container = doc.createElement('ul');
+      container.clientHeight = 600;
+      const viewport = createCollectionListViewport({ container, doc, overscan: 4 });
+
+      viewport.setItems(makeItems(500));
+      const found = viewport.scrollToAndHighlight('item-250');
+      assert.strictEqual(found, true);
+
+      const targetNode = container.children.find(n => n.dataset.id === 'item-250');
+      assert.ok(targetNode, 'Target item-250 should be mounted');
+      assert.strictEqual(targetNode.classList.contains('highlighted'), true);
+
+      // Verify scrollIntoView was invoked on the mounted node for pixel-accurate centering
+      assert.ok(
+        Array.isArray(targetNode._scrollIntoViewCalls) && targetNode._scrollIntoViewCalls.length >= 1,
+        'Should invoke scrollIntoView on the mounted target node'
+      );
+      assert.deepStrictEqual(targetNode._scrollIntoViewCalls[0], {
+        behavior: 'instant',
+        block: 'center'
+      });
+
+      viewport.destroy();
+    });
+
+    it('updates spacers before replacing children on far jump so browser scrollTop clamping cannot reset scroll position', (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const doc = createFakeDocument();
+      const container = doc.createElement('ul');
+      container.clientHeight = 600;
+
+      // Simulate browser clamping scrollTop whenever innerHTML = '' empties children before spacers are set
+      let currentScrollTop = 0;
+      const computeScrollHeight = () => {
+        const pt = parseFloat(container.style.paddingTop) || 0;
+        const pb = parseFloat(container.style.paddingBottom) || 0;
+        const childrenHeight = container.children.length * 110;
+        return pt + pb + childrenHeight;
+      };
+      Object.defineProperty(container, 'scrollTop', {
+        get() {
+          return currentScrollTop;
+        },
+        set(val) {
+          const maxScroll = Math.max(0, computeScrollHeight() - container.clientHeight);
+          currentScrollTop = Math.max(0, Math.min(maxScroll, val));
+        }
+      });
+      const origInnerHtmlDesc = Object.getOwnPropertyDescriptor(container, 'innerHTML');
+      Object.defineProperty(container, 'innerHTML', {
+        get() {
+          return origInnerHtmlDesc.get.call(this);
+        },
+        set(val) {
+          origInnerHtmlDesc.set.call(this, val);
+          const maxScroll = Math.max(0, computeScrollHeight() - container.clientHeight);
+          if (currentScrollTop > maxScroll) {
+            currentScrollTop = maxScroll;
+          }
+        }
+      });
+
+      const viewport = createCollectionListViewport({ container, doc, overscan: 4 });
+      viewport.setItems(makeItems(1000));
+
+      // Jump from top to near the end
+      assert.strictEqual(viewport.scrollToAndHighlight('item-900'), true);
+      assert.ok(container.scrollTop > 80000, `Expected scrollTop > 80000 after jump, got ${container.scrollTop}`);
+      assert.ok(container.children.find(n => n.dataset.id === 'item-900'), 'item-900 must remain mounted');
 
       viewport.destroy();
     });
