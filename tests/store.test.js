@@ -581,4 +581,113 @@ describe('CollectionStore (Collection Items, Tags & Actors)', () => {
       }
     });
   });
+
+  describe('Dimension Version Tokens', () => {
+    it('tracks items, tags, and actors versions independently across mutations and external sync', async () => {
+      const adapter = new MemoryStorageAdapter({ items: [], tags: ['Alpha', 'Beta'] });
+      const store = new CollectionStore(adapter);
+      await store.load();
+
+      const v0 = store.getVersions();
+      assert.strictEqual(typeof v0.items, 'number');
+      assert.strictEqual(typeof v0.tags, 'number');
+      assert.strictEqual(typeof v0.actors, 'number');
+
+      // Saving an item without actors bumps only items
+      const saved = await store.saveItem({
+        title: 'No Actor Item',
+        url: 'https://example.com/no-actor',
+        tags: ['Alpha'],
+        actors: []
+      });
+      const v1 = store.getVersions();
+      assert.strictEqual(v1.items, v0.items + 1);
+      assert.strictEqual(v1.tags, v0.tags);
+      assert.strictEqual(v1.actors, v0.actors);
+
+      // Updating title without changing actors bumps only items
+      await store.saveItem({
+        id: saved.id,
+        title: 'Updated Title',
+        url: 'https://example.com/no-actor',
+        tags: ['Alpha'],
+        actors: []
+      });
+      const v2 = store.getVersions();
+      assert.strictEqual(v2.items, v1.items + 1);
+      assert.strictEqual(v2.actors, v1.actors);
+
+      // Adding an actor bumps both items and actors
+      await store.saveItem({
+        id: saved.id,
+        title: 'Updated Title',
+        url: 'https://example.com/no-actor',
+        tags: ['Alpha'],
+        actors: ['Alice']
+      });
+      const v3 = store.getVersions();
+      assert.strictEqual(v3.items, v2.items + 1);
+      assert.strictEqual(v3.actors, v2.actors + 1);
+
+      // Updating title while keeping the same actor does not bump actors
+      await store.saveItem({
+        id: saved.id,
+        title: 'Updated Again',
+        url: 'https://example.com/no-actor',
+        tags: ['Alpha'],
+        actors: ['Alice']
+      });
+      const v4 = store.getVersions();
+      assert.strictEqual(v4.items, v3.items + 1);
+      assert.strictEqual(v4.actors, v3.actors);
+
+      // addTag and reorderTags bump tags only
+      await store.addTag('Gamma');
+      const v5 = store.getVersions();
+      assert.strictEqual(v5.tags, v4.tags + 1);
+      assert.strictEqual(v5.items, v4.items);
+      assert.strictEqual(v5.actors, v4.actors);
+
+      await store.reorderTags(2, 0);
+      const v6 = store.getVersions();
+      assert.strictEqual(v6.tags, v5.tags + 1);
+      assert.strictEqual(v6.items, v5.items);
+
+      // renameTag on an unused tag bumps tags only; on a used tag bumps tags and items
+      await store.renameTag('Beta', 'BetaRenamed');
+      const v7 = store.getVersions();
+      assert.strictEqual(v7.tags, v6.tags + 1);
+      assert.strictEqual(v7.items, v6.items);
+
+      await store.renameTag('Alpha', 'AlphaRenamed');
+      const v8 = store.getVersions();
+      assert.strictEqual(v8.tags, v7.tags + 1);
+      assert.strictEqual(v8.items, v7.items + 1);
+
+      // deleteTag on a used tag bumps tags and items
+      await store.deleteTag('AlphaRenamed');
+      const v9 = store.getVersions();
+      assert.strictEqual(v9.tags, v8.tags + 1);
+      assert.strictEqual(v9.items, v8.items + 1);
+
+      // deleteItem with actors bumps items and actors
+      await store.deleteItem(saved.id);
+      const v10 = store.getVersions();
+      assert.strictEqual(v10.items, v9.items + 1);
+      assert.strictEqual(v10.actors, v9.actors + 1);
+
+      // External sync bumps matching versions and emits sync event
+      const events = [];
+      store.subscribe(e => events.push(e));
+      await adapter.set({ tags: ['Gamma', 'BetaRenamed', 'ExternalTag'] });
+      const v11 = store.getVersions();
+      assert.strictEqual(v11.tags, v10.tags + 1);
+      assert.strictEqual(v11.items, v10.items);
+      assert.strictEqual(v11.actors, v10.actors);
+      assert.deepStrictEqual(events[events.length - 1], {
+        type: 'sync',
+        source: 'external'
+      });
+    });
+  });
 });

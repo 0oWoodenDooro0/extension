@@ -87,7 +87,6 @@ async function handleAddNewTag() {
 
   const success = await collectionStore.addTag(newTagName);
   if (success) {
-    displayManageTagList();
     newTagInput.value = '';
   } else {
     alert(`Tag "${newTagName}" already exists or is invalid.`);
@@ -99,9 +98,7 @@ async function promptRenameTag(oldTag) {
   if (newTagName && newTagName.trim() !== oldTag) {
     const trimmed = newTagName.trim();
     const success = await collectionStore.renameTag(oldTag, trimmed);
-    if (success) {
-      displayManageTagList();
-    } else {
+    if (!success) {
       alert(`Tag "${trimmed}" already exists or could not be renamed.`);
     }
   }
@@ -109,10 +106,7 @@ async function promptRenameTag(oldTag) {
 
 async function handleDeleteTag(tagToDelete) {
   if (confirm(`Are you sure you want to delete the tag "${tagToDelete}"? This will remove the tag from all items.`)) {
-    const success = await collectionStore.deleteTag(tagToDelete);
-    if (success) {
-      displayManageTagList();
-    }
+    await collectionStore.deleteTag(tagToDelete);
   }
 }
 
@@ -142,7 +136,6 @@ async function handleDrop(e) {
 
     if (fromIndex !== -1 && toIndex !== -1) {
       await collectionStore.reorderTags(fromIndex, toIndex);
-      displayManageTagList();
     }
   }
 }

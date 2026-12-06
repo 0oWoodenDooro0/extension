@@ -14,6 +14,8 @@ let editingItemId = null;
 let currentEditingActors = [];
 let callbacks = {}; // { onSave, onCancel, onDelete }
 let urlDebounceTimer = null;
+let lastActorSuggestionsVersion = -1;
+let lastActorSuggestionsEl = null;
 
 /**
  * 初始化新增/編輯視圖
@@ -21,6 +23,8 @@ let urlDebounceTimer = null;
  */
 export function initAddItemView(injectedCallbacks) {
   callbacks = injectedCallbacks;
+  lastActorSuggestionsVersion = -1;
+  lastActorSuggestionsEl = null;
 
   // 獲取 DOM 元素
   itemTitleInput = document.getElementById('itemTitleInput');
@@ -435,14 +439,22 @@ function renderActorChips() {
 
 function populateActorSuggestions() {
   if (!actorSuggestions) return;
+  const actorsVersion = collectionStore.getVersions().actors;
+  if (actorSuggestions === lastActorSuggestionsEl && actorsVersion === lastActorSuggestionsVersion) {
+    return;
+  }
+
   actorSuggestions.innerHTML = '';
   const allActors = collectionStore.getAllActors();
-
+  const fragment = document.createDocumentFragment();
   allActors.forEach(actor => {
     const option = document.createElement('option');
     option.value = actor;
-    actorSuggestions.appendChild(option);
+    fragment.appendChild(option);
   });
+  actorSuggestions.appendChild(fragment);
+  lastActorSuggestionsEl = actorSuggestions;
+  lastActorSuggestionsVersion = actorsVersion;
 }
 
 function populateTagSelector(selectedTags) {

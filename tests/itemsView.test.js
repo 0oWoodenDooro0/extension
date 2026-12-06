@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 import {
   initItemsView,
   refreshItemsView,
+  refreshTagFilterBar,
+  refreshActorFilterOptions,
+  reconcileActiveTagFilters,
+  toggleFilter,
   renderItemElement,
   revealItem,
   getActiveFilters,
@@ -1333,6 +1337,81 @@ describe('Sidebar Search & Actor Filter Clear/Escape Parity', () => {
 
       t.mock.timers.tick(3000);
       assert.strictEqual(revealedNode.classList.contains('highlighted'), false);
+    });
+
+    it('toggles Tag filter .selected classes in-place without recreating button DOM nodes', () => {
+      const buttonsBefore = [...elements.tagFilterContainer.children];
+      assert.ok(buttonsBefore.length >= 2);
+      const frontendButton = buttonsBefore.find(b => b.innerText === 'Frontend');
+      assert.ok(frontendButton);
+      assert.strictEqual(frontendButton.classList.contains('selected'), false);
+
+      toggleFilter('Frontend');
+      assert.strictEqual(elements.tagFilterContainer.children.length, buttonsBefore.length);
+      assert.strictEqual(
+        elements.tagFilterContainer.children.find(b => b.innerText === 'Frontend'),
+        frontendButton,
+        'toggleFilter must update existing button node in-place rather than recreating it'
+      );
+      assert.strictEqual(frontendButton.classList.contains('selected'), true);
+
+      toggleFilter('_UNTAGGED_');
+      assert.strictEqual(frontendButton.classList.contains('selected'), false);
+      const untaggedButton = elements.tagFilterContainer.children.find(b => b.innerText === 'Untagged');
+      assert.strictEqual(untaggedButton.classList.contains('selected'), true);
+    });
+
+    it('reconciles active Tag filters on rename, delete, sync, and reset', () => {
+      toggleFilter('Frontend');
+      toggleFilter('Backend');
+      assert.deepStrictEqual(getActiveFilters(), ['Frontend', 'Backend']);
+
+      assert.strictEqual(reconcileActiveTagFilters({ renamed: { from: 'Frontend', to: 'UI' } }), true);
+      assert.deepStrictEqual(getActiveFilters(), ['UI', 'Backend']);
+
+      assert.strictEqual(reconcileActiveTagFilters({ deleted: 'NonExistent' }), false);
+      assert.strictEqual(reconcileActiveTagFilters({ deleted: 'Backend' }), true);
+      assert.deepStrictEqual(getActiveFilters(), ['UI']);
+
+      assert.strictEqual(reconcileActiveTagFilters({ validTags: ['Other'] }), true);
+      assert.deepStrictEqual(getActiveFilters(), []);
+      assert.strictEqual(reconcileActiveTagFilters({ reset: true }), false);
+
+      refreshTagFilterBar();
+      refreshActorFilterOptions();
+      assert.ok(elements.tagFilterContainer.children.length > 0);
+    });
+
+    it('skips rebuilding #actorSuggestions <datalist> in addItemView when Actors version is unchanged', async () => {
+      const actorSuggestionsEl = mockDoc.createElement('datalist');
+      actorSuggestionsEl.id = 'actorSuggestions';
+      initAddItemView({ onSave: () => {}, onCancel: () => {}, onDelete: () => {} });
+
+      showAddItemView('item-1');
+      const firstOptions = [...actorSuggestionsEl.children];
+      assert.ok(firstOptions.length > 0);
+
+      // Re-opening addItemView without Actor changes reuses existing <option> nodes
+      showAddItemView('item-2');
+      assert.strictEqual(actorSuggestionsEl.children.length, firstOptions.length);
+      assert.strictEqual(
+        actorSuggestionsEl.children[0],
+        firstOptions[0],
+        'actorSuggestions should not rebuild DOM options when Actors version is unchanged'
+      );
+
+      // Adding a new Actor bumps Actors version and refreshes <option> nodes
+      await collectionStore.saveItem({
+        title: 'New Actor Item',
+        url: 'https://example.com/new-actor',
+        tags: [],
+        actors: ['Ada Lovelace']
+      });
+      showAddItemView('item-1');
+      assert.ok(
+        actorSuggestionsEl.children.some(opt => opt.value === 'Ada Lovelace'),
+        'actorSuggestions should rebuild when Actors version changes'
+      );
     });
   });
 
