@@ -149,6 +149,36 @@ export function refreshItemsView() {
   refreshItemsList();
 }
 
+export function refreshTagFilterBar() {
+  populateTagFilterBar();
+}
+
+export function refreshActorFilterOptions() {
+  populateActorFilterOptions();
+}
+
+export function reconcileActiveTagFilters({ reset = false, renamed = null, deleted = null, validTags = null } = {}) {
+  const prev = activeFilters;
+  let next = prev;
+
+  if (reset) {
+    next = [];
+  } else if (renamed) {
+    next = prev.map(t => (t === renamed.from ? renamed.to : t));
+  } else if (deleted) {
+    next = prev.filter(t => t !== deleted);
+  } else if (Array.isArray(validTags)) {
+    const validSet = new Set(validTags);
+    next = prev.filter(t => t === UNTAGGED_TAG || validSet.has(t));
+  }
+
+  const changed = next.length !== prev.length || next.some((t, idx) => t !== prev[idx]);
+  if (changed) {
+    activeFilters = next;
+  }
+  return changed;
+}
+
 export function displayItemsByTag(tag) {
   if (tag && tag !== "All Items") {
     activeFilters = [tag];
@@ -273,14 +303,14 @@ function populateTagFilterBar() {
   const fragment = document.createDocumentFragment();
 
   // 1. Untagged 按鈕
-  const untaggedBtn = createFilterButton('Untagged', activeFilters.includes(UNTAGGED_TAG));
+  const untaggedBtn = createFilterButton('Untagged', activeFilters.includes(UNTAGGED_TAG), UNTAGGED_TAG);
   untaggedBtn.addEventListener('click', () => toggleFilter(UNTAGGED_TAG));
   fragment.appendChild(untaggedBtn);
 
   // 2. 一般標籤按鈕
   const tags = collectionStore.getTags();
   tags.forEach(tag => {
-    const button = createFilterButton(tag, activeFilters.includes(tag));
+    const button = createFilterButton(tag, activeFilters.includes(tag), tag);
     button.addEventListener('click', () => toggleFilter(tag));
     fragment.appendChild(button);
   });
@@ -288,12 +318,28 @@ function populateTagFilterBar() {
   tagFilterContainer.appendChild(fragment);
 }
 
-function createFilterButton(text, isSelected) {
+function createFilterButton(text, isSelected, filterKey) {
   const button = document.createElement('button');
   button.className = 'tag-button';
   button.innerText = text;
+  button.dataset.tag = filterKey;
   if (isSelected) button.classList.add('selected');
   return button;
+}
+
+function syncTagFilterBarSelection() {
+  if (!tagFilterContainer) return;
+  const children = tagFilterContainer.children || [];
+  for (let i = 0; i < children.length; i++) {
+    const button = children[i];
+    const key = button.dataset && button.dataset.tag;
+    if (!key) continue;
+    if (activeFilters.includes(key)) {
+      button.classList.add('selected');
+    } else {
+      button.classList.remove('selected');
+    }
+  }
 }
 
 export function getActiveFilters() {
@@ -327,7 +373,7 @@ export function toggleFilter(filterKey) {
       activeFilters.push(filterKey);
     }
   }
-  populateTagFilterBar();
+  syncTagFilterBarSelection();
   refreshItemsList();
 }
 

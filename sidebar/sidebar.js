@@ -6,9 +6,17 @@ import { exportBackupFile, restoreUnifiedBackup } from './backupCoordinator.js';
 import { GoogleDriveAdapter } from './googleDriveAdapter.js';
 import { SyncCoordinator } from './syncCoordinator.js';
 import { initCloudSyncView } from './cloudSyncView.js';
-import { initItemsView, displayItemsByTag, refreshItemsList, refreshItemsView, revealItem } from './itemsView.js';
+import {
+  initItemsView,
+  refreshItemsList,
+  refreshTagFilterBar,
+  refreshActorFilterOptions,
+  reconcileActiveTagFilters,
+  revealItem
+} from './itemsView.js';
 import { initAddItemView, showAddItemView } from './addItemView.js';
-import { initManageTagsView, showManageTagsView, displayManageTagList } from './manageTagsView.js';
+import { initManageTagsView, displayManageTagList } from './manageTagsView.js';
+import { SidebarCoordinator } from './sidebarCoordinator.js';
 
 document.addEventListener('DOMContentLoaded', async () => {
   // --- Elements (Layout) ---
@@ -70,84 +78,86 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   });
 
+  const viewElements = {
+    items: itemsView,
+    add: addItemView,
+    manage: manageTagsView
+  };
+
+  const coordinator = new SidebarCoordinator({
+    store: collectionStore,
+    views: {
+      items: {
+        refreshList: refreshItemsList,
+        refreshTagFilterBar,
+        refreshActorFilterOptions,
+        reconcileTagFilters: reconcileActiveTagFilters,
+        revealItem
+      },
+      add: {
+        show: showAddItemView
+      },
+      manage: {
+        renderTagList: displayManageTagList
+      }
+    },
+    onViewChange: (viewName) => {
+      Object.entries(viewElements).forEach(([name, el]) => {
+        if (el) {
+          el.style.display = name === viewName ? 'flex' : 'none';
+        }
+      });
+    }
+  });
+
   initCloudSyncView({
     googleDriveAdapter,
     syncCoordinator,
     onSyncComplete: () => {
-      displayMainLibrary();
+      coordinator.displayMainLibrary();
     },
     onClose: () => {}
   });
-
-  // --- Global Controller State ---
-  let currentViewName = 'items'; // 'items', 'add', 'manage'
 
   // --- Initialization ---
 
   // 1. 初始化項目列表視圖
   initItemsView({
     onEditItem: (itemId) => {
-      showView(addItemView);
-      showAddItemView(itemId); // 進入編輯模式
+      coordinator.openAddItem(itemId);
     }
   });
 
   // 2. 初始化新增/編輯視圖
   initAddItemView({
-    onSave: () => handleAddEditFinished(),
-    onCancel: () => handleAddEditFinished(),
-    onDelete: () => handleAddEditFinished()
+    onSave: () => coordinator.returnToItems(),
+    onCancel: () => coordinator.returnToItems(),
+    onDelete: () => coordinator.returnToItems()
   });
 
   // 3. 初始化標籤管理視圖
   initManageTagsView({
     onClose: () => {
-      displayMainLibrary(); // 關閉管理介面，回到主頁
+      coordinator.returnToItems();
     }
   });
 
   // --- Event Listeners (Main Navigation) ---
   if (manageTagsButton) {
     manageTagsButton.addEventListener('click', () => {
-      showView(manageTagsView);
-      showManageTagsView();
+      coordinator.openManageTags();
     });
   }
 
   if (addItemButton) {
     addItemButton.addEventListener('click', () => {
-      showView(addItemView);
-      showAddItemView(null); // 進入新增模式
+      coordinator.openAddItem(null);
     });
   }
 
   if (exportButton) exportButton.addEventListener('click', exportData);
   if (importButton) importButton.addEventListener('click', () => fileInput && fileInput.click());
   if (fileInput) fileInput.addEventListener('change', importData);
-
-  // --- Navigation Logic ---
-
-  function showView(viewToShow) {
-    [itemsView, addItemView, manageTagsView].forEach(view => {
-      if (view) {
-        view.style.display = view === viewToShow ? 'flex' : 'none';
-      }
-    });
-
-    if (viewToShow === itemsView) currentViewName = 'items';
-    else if (viewToShow === addItemView) currentViewName = 'add';
-    else if (viewToShow === manageTagsView) currentViewName = 'manage';
-  }
-
-  function displayMainLibrary() {
-    showView(itemsView);
-    displayItemsByTag("All Items");
-  }
-
-  function handleAddEditFinished() {
-    showView(itemsView);
-    refreshItemsView();
-  }
 
   // --- Import/Export Logic ---
   async function exportData() {
@@ -174,7 +184,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               identifierRuleStore
             });
             if (result.success) {
-              displayMainLibrary();
+              coordinator.displayMainLibrary();
             } else {
               alert(`Failed to import backup: ${result.error || 'Invalid format'}`);
             }
@@ -188,24 +198,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (fileInput) fileInput.value = '';
   }
 
-  // --- Store Subscription (Multi-window sync and internal event listener) ---
-  collectionStore.subscribe(() => {
-    if (currentViewName === 'manage') {
-      displayManageTagList();
-    } else if (currentViewName === 'items') {
-      refreshItemsList();
-    }
-  });
-
   // --- Runtime Message Listener (reveal / focus item from in-page indicators) ---
   if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.onMessage?.addListener === 'function') {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (request && (request.action === 'revealItem' || request.action === 'focusItem')) {
         const targetId = request.itemId || (request.item && request.item.id);
         if (targetId) {
-          showView(itemsView);
-          displayMainLibrary();
-          revealItem(targetId);
+          coordinator.revealItem(targetId);
           if (typeof sendResponse === 'function') sendResponse({ success: true });
           return true;
         }
@@ -219,7 +218,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       collectionStore.load(),
       identifierRuleStore.load()
     ]);
-    displayMainLibrary();
+    coordinator.displayMainLibrary();
 
     // 每次開啟側邊欄時，若已綁定雲端帳號則自動登入並執行 3-Way Sync
     if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {

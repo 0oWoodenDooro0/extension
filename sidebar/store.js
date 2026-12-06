@@ -119,6 +119,8 @@ export class CollectionStore {
     this._untaggedSet = new Set();
     this._searchIndex = new Map();
     this._sortedByAddDateDesc = [];
+    this._itemsVersion = 0;
+    this._tagsVersion = 0;
     this._actorsVersion = 0;
     this._cachedActorsVersion = -1;
     this._cachedActors = [];
@@ -126,23 +128,36 @@ export class CollectionStore {
     // 監聽外部/多視窗同步
     this.unsubscribeStorage = this.adapter.onChanged((changes) => {
       if (this.isPersisting) return;
-      let changed = false;
+      let itemsChanged = false;
+      let tagsChanged = false;
       if (changes.items && changes.items.newValue) {
         this.items = changes.items.newValue;
         this._rebuildIndexes();
-        changed = true;
+        this._itemsVersion++;
+        itemsChanged = true;
       }
       if (changes.tags && changes.tags.newValue) {
         this.tags = changes.tags.newValue;
-        changed = true;
+        this._tagsVersion++;
+        tagsChanged = true;
       }
-      if (changed) {
+      if (itemsChanged || tagsChanged) {
         this.notify({ type: 'sync', source: 'external' });
       }
     });
   }
 
   // --- 內部索引維護 (Internal Index Maintenance) ---
+
+  _haveSameActors(prevActors, nextActors) {
+    const prev = Array.isArray(prevActors) ? prevActors.map(a => (a ? a.trim() : '')).filter(Boolean) : [];
+    const next = Array.isArray(nextActors) ? nextActors : [];
+    if (prev.length !== next.length) return false;
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i] !== next[i]) return false;
+    }
+    return true;
+  }
 
   _normalizeIdentifier(identifier) {
     if (!identifier || typeof identifier !== 'string') return '';
@@ -268,6 +283,8 @@ export class CollectionStore {
       this.items = Array.isArray(data.items) ? data.items : [];
       this.tags = Array.isArray(data.tags) ? data.tags : [];
       this._rebuildIndexes();
+      this._itemsVersion++;
+      this._tagsVersion++;
       this.isLoaded = true;
       return { items: this.items, tags: this.tags };
     } catch (err) {
@@ -275,6 +292,8 @@ export class CollectionStore {
       this.items = [];
       this.tags = [];
       this._rebuildIndexes();
+      this._itemsVersion++;
+      this._tagsVersion++;
       this.isLoaded = true;
       return { items: [], tags: [] };
     }
@@ -317,6 +336,14 @@ export class CollectionStore {
   }
 
   // --- 查詢介面 (Query Interface) ---
+
+  getVersions() {
+    return {
+      items: this._itemsVersion,
+      tags: this._tagsVersion,
+      actors: this._actorsVersion
+    };
+  }
 
   getItems() {
     return [...this.items];
@@ -601,6 +628,7 @@ export class CollectionStore {
     if (targetItem) {
       const oldUrl = targetItem.url;
       const oldTags = targetItem.tags;
+      const oldActors = targetItem.actors;
       const oldIdentifier = targetItem.identifier;
 
       // 編輯更新現有項目
@@ -627,7 +655,10 @@ export class CollectionStore {
       this._removeFromTagIndex(targetItem, oldTags);
       this._addToTagIndex(targetItem);
       this._searchIndex.set(targetItem, this._buildSearchEntry(targetItem));
-      this._actorsVersion++;
+      this._itemsVersion++;
+      if (!this._haveSameActors(oldActors, cleanActors)) {
+        this._actorsVersion++;
+      }
     } else {
       // 建立全新項目
       targetItem = {
@@ -650,7 +681,10 @@ export class CollectionStore {
       this._addToTagIndex(targetItem);
       this._searchIndex.set(targetItem, this._buildSearchEntry(targetItem));
       this._insertSortedByAddDateDesc(targetItem);
-      this._actorsVersion++;
+      this._itemsVersion++;
+      if (cleanActors.length > 0) {
+        this._actorsVersion++;
+      }
     }
 
     await this.persist();
@@ -681,7 +715,10 @@ export class CollectionStore {
     this._removeFromIdentifierIndex(targetItem, targetItem.identifier);
     this._removeFromTagIndex(targetItem, targetItem.tags);
     this._searchIndex.delete(targetItem);
-    this._actorsVersion++;
+    this._itemsVersion++;
+    if (Array.isArray(targetItem.actors) && targetItem.actors.some(a => a && a.trim())) {
+      this._actorsVersion++;
+    }
 
     await this.persist();
     this.notify({ type: 'itemDeleted', item: targetItem });
@@ -699,6 +736,7 @@ export class CollectionStore {
       return false;
     }
     this.tags.push(cleanName);
+    this._tagsVersion++;
     await this.persist();
     this.notify({ type: 'tagAdded', tag: cleanName });
     return true;
@@ -719,11 +757,12 @@ export class CollectionStore {
 
     // 1. 更新標籤陣列
     this.tags[tagIndex] = cleanNew;
+    this._tagsVersion++;
 
     // 2. 串聯更新所有包含此標籤的項目
     const now = Date.now();
     const affected = this._tagIndex.get(cleanOld);
-    if (affected) {
+    if (affected && affected.size > 0) {
       this._tagIndex.delete(cleanOld);
       let targetBucket = this._tagIndex.get(cleanNew);
       if (!targetBucket) {
@@ -735,6 +774,7 @@ export class CollectionStore {
         item.updatedAt = now;
         targetBucket.add(item);
       }
+      this._itemsVersion++;
     }
 
     await this.persist();
@@ -751,11 +791,12 @@ export class CollectionStore {
 
     // 1. 從標籤陣列中移除
     this.tags = this.tags.filter(t => t !== cleanName);
+    this._tagsVersion++;
 
     // 2. 串聯從所有包含此標籤的項目中移除
     const now = Date.now();
     const affected = this._tagIndex.get(cleanName);
-    if (affected) {
+    if (affected && affected.size > 0) {
       this._tagIndex.delete(cleanName);
       for (const item of affected) {
         item.tags = item.tags.filter(t => t !== cleanName);
@@ -764,6 +805,7 @@ export class CollectionStore {
           this._untaggedSet.add(item);
         }
       }
+      this._itemsVersion++;
     }
 
     await this.persist();
@@ -787,6 +829,7 @@ export class CollectionStore {
 
     const [movedTag] = this.tags.splice(fromIndex, 1);
     this.tags.splice(toIndex, 0, movedTag);
+    this._tagsVersion++;
 
     await this.persist();
     this.notify({ type: 'tagsReordered' });
@@ -815,6 +858,8 @@ export class CollectionStore {
     this.items = data.items;
     this.tags = data.tags;
     this._rebuildIndexes();
+    this._itemsVersion++;
+    this._tagsVersion++;
     await this.persist();
     this.notify({ type: 'imported' });
     return true;
