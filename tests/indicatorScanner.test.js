@@ -8,6 +8,7 @@ import { IndicatorScanner, initIndicatorScanner } from '../content/indicatorScan
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const indicatorScannerCss = fs.readFileSync(path.resolve(__dirname, '../content/indicatorScanner.css'), 'utf8');
+const manifestJson = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../manifest.json'), 'utf8'));
 
 // DOM test helpers
 function createTestDom() {
@@ -602,6 +603,262 @@ describe('In-Page DOM Text Scanner & Checkmark Indicator (Ticket #21)', () => {
       scanner.disconnect();
       assert.strictEqual(MockMutationObserver.instances.length, 0, 'disconnect() must tear down observer');
     });
+
+    it('queues and scans only deduplicated addedNodes subtrees without rescanning untouched siblings or detached nodes', async () => {
+      class MockMutationObserver {
+        constructor(callback) {
+          this.callback = callback;
+          MockMutationObserver.instances.push(this);
+        }
+        observe() {}
+        disconnect() {
+          const idx = MockMutationObserver.instances.indexOf(this);
+          if (idx !== -1) MockMutationObserver.instances.splice(idx, 1);
+        }
+        notify(mutations) {
+          this.callback(mutations, this);
+        }
+      }
+      MockMutationObserver.instances = [];
+      globalThis.MutationObserver = MockMutationObserver;
+
+      const items = [
+        { id: 'item-spa', title: 'SPA Component Guide', identifier: 'SPA-800', url: 'https://spa.example.com/800' }
+      ];
+
+      // Untouched sibling already in DOM (initial scan intentionally not run)
+      const untouchedDiv = dom.createElement('div');
+      untouchedDiv.appendChild(dom.createTextNode('Pre-existing SPA-800 outside mutation.'));
+      dom.doc.body.appendChild(untouchedDiv);
+
+      // Hidden container already in DOM
+      const hiddenParent = dom.createElement('div');
+      hiddenParent.style.display = 'none';
+      dom.doc.body.appendChild(hiddenParent);
+
+      const scanner = new IndicatorScanner({
+        root: dom.doc.body,
+        items,
+        debounceMs: 20
+      });
+      scanner.startObserver();
+
+      // Dynamic parent + nested child both reported in addedNodes (should be deduplicated)
+      const dynamicParent = dom.createElement('div');
+      const dynamicChild = dom.createElement('span');
+      dynamicChild.appendChild(dom.createTextNode('Nested SPA-800 content.'));
+      dynamicParent.appendChild(dynamicChild);
+      dom.doc.body.appendChild(dynamicParent);
+
+      // Node dynamically inserted into hidden ancestor (must be skipped)
+      const hiddenChild = dom.createElement('span');
+      hiddenChild.appendChild(dom.createTextNode('Hidden SPA-800 content.'));
+      hiddenParent.appendChild(hiddenChild);
+
+      // Node added then removed before debounce fires (must be skipped)
+      const detachedDiv = dom.createElement('div');
+      detachedDiv.appendChild(dom.createTextNode('Detached SPA-800 content.'));
+      dom.doc.body.appendChild(detachedDiv);
+      dom.doc.body.removeChild(detachedDiv);
+
+      MockMutationObserver.instances[0].notify([
+        {
+          type: 'childList',
+          addedNodes: [dynamicParent, dynamicChild, hiddenChild, detachedDiv]
+        }
+      ]);
+
+      await new Promise((r) => setTimeout(r, 40));
+
+      assert.strictEqual(
+        dynamicChild.querySelectorAll('.collection-identifier-mark').length,
+        1,
+        'Deduplicated added subtree must receive exactly 1 badge'
+      );
+      assert.strictEqual(
+        untouchedDiv.querySelectorAll('.collection-identifier-mark').length,
+        0,
+        'Untouched sibling outside addedNodes must not be rescanned'
+      );
+      assert.strictEqual(
+        hiddenChild.querySelectorAll('.collection-identifier-mark').length,
+        0,
+        'Node added inside hidden ancestor must not be badged'
+      );
+      assert.strictEqual(
+        detachedDiv.querySelectorAll('.collection-identifier-mark').length,
+        0,
+        'Detached node removed before debounce flush must not be badged'
+      );
+
+      scanner.disconnect();
+    });
+
+    it('skips previously scanned text nodes via WeakSet until new identifiers are added', () => {
+      const p = dom.createElement('p');
+      const rawText = 'Text mentioning FUTURE-9 later.';
+      let valueReads = 0;
+      const textNode = dom.createTextNode(rawText);
+      let storedValue = rawText;
+      Object.defineProperty(textNode, 'nodeValue', {
+        get() {
+          valueReads++;
+          return storedValue;
+        },
+        set(val) {
+          storedValue = String(val);
+        }
+      });
+      p.appendChild(textNode);
+      dom.doc.body.appendChild(p);
+
+      const scanner = new IndicatorScanner({
+        root: dom.doc.body,
+        items: [{ id: '1', title: 'Other', identifier: 'OTHER-1' }]
+      });
+
+      scanner.scan();
+      const readsAfterFirstScan = valueReads;
+      assert.ok(readsAfterFirstScan > 0, 'First scan must inspect unscanned text node');
+
+      // Second scan with unchanged items should skip already-scanned text node
+      scanner.scan();
+      assert.strictEqual(
+        valueReads,
+        readsAfterFirstScan,
+        'Repeat scan must skip previously scanned text node without re-reading it'
+      );
+
+      // Adding a new identifier must invalidate scanned tracking and match FUTURE-9
+      scanner.setItems([
+        { id: '1', title: 'Other', identifier: 'OTHER-1' },
+        { id: '2', title: 'Future 9', identifier: 'FUTURE-9' }
+      ]);
+      scanner.scan();
+
+      const badges = dom.doc.body.querySelectorAll('.collection-identifier-mark');
+      assert.strictEqual(badges.length, 1);
+      assert.strictEqual(badges[0].dataset.itemId, '2');
+    });
+
+    it('batches getComputedStyle visibility reads before DOM writes and avoids checking non-matching subtrees', () => {
+      const originalWindow = globalThis.window;
+      const events = [];
+      let computedStyleCalls = 0;
+
+      globalThis.window = {
+        getComputedStyle: (el) => {
+          computedStyleCalls++;
+          events.push('read');
+          if (el.classList && el.classList.contains('css-hidden')) {
+            return { display: 'none', visibility: 'visible' };
+          }
+          if (el.classList && el.classList.contains('css-invisible')) {
+            return { display: 'block', visibility: 'hidden' };
+          }
+          return { display: 'block', visibility: 'visible' };
+        }
+      };
+
+      try {
+        // 50 non-matching subtrees that should never trigger getComputedStyle
+        for (let i = 0; i < 50; i++) {
+          const wrapper = dom.createElement('div');
+          const p = dom.createElement('p');
+          p.appendChild(dom.createTextNode(`Ordinary paragraph ${i} with no saved tokens.`));
+          wrapper.appendChild(p);
+          dom.doc.body.appendChild(wrapper);
+        }
+
+        // Two visible matching paragraphs
+        const matchP1 = dom.createElement('p');
+        const origInsert1 = matchP1.insertBefore.bind(matchP1);
+        matchP1.insertBefore = (...args) => {
+          events.push('write');
+          return origInsert1(...args);
+        };
+        matchP1.appendChild(dom.createTextNode('Visible DOC-101 entry.'));
+        dom.doc.body.appendChild(matchP1);
+
+        const matchP2 = dom.createElement('p');
+        const origInsert2 = matchP2.insertBefore.bind(matchP2);
+        matchP2.insertBefore = (...args) => {
+          events.push('write');
+          return origInsert2(...args);
+        };
+        matchP2.appendChild(dom.createTextNode('Visible DOC-102 entry.'));
+        dom.doc.body.appendChild(matchP2);
+
+        // CSS-hidden and CSS-invisible matching containers
+        const cssHidden = dom.createElement('div');
+        cssHidden.classList.add('css-hidden');
+        cssHidden.appendChild(dom.createTextNode('Hidden DOC-101 entry.'));
+        dom.doc.body.appendChild(cssHidden);
+
+        const cssInvisible = dom.createElement('div');
+        cssInvisible.classList.add('css-invisible');
+        cssInvisible.appendChild(dom.createTextNode('Invisible DOC-102 entry.'));
+        dom.doc.body.appendChild(cssInvisible);
+
+        const scanner = new IndicatorScanner({
+          root: dom.doc.body,
+          items: [
+            { id: '1', title: 'Doc 101', identifier: 'DOC-101' },
+            { id: '2', title: 'Doc 102', identifier: 'DOC-102' }
+          ]
+        });
+
+        scanner.scan();
+
+        const badges = dom.doc.body.querySelectorAll('.collection-identifier-mark');
+        assert.strictEqual(badges.length, 2, 'Only visible matching nodes should be badged');
+        assert.deepStrictEqual(
+          badges.map((b) => b.dataset.itemId),
+          ['1', '2']
+        );
+
+        const firstWriteIdx = events.indexOf('write');
+        assert.ok(firstWriteIdx > -1, 'DOM writes should occur for visible matches');
+        const readsAfterFirstWrite = events.slice(firstWriteIdx).filter((e) => e === 'read');
+        assert.strictEqual(
+          readsAfterFirstWrite.length,
+          0,
+          'No getComputedStyle reads may occur after DOM writes begin'
+        );
+        assert.ok(
+          computedStyleCalls <= 10,
+          `Expected getComputedStyle only on matched ancestors (got ${computedStyleCalls} calls)`
+        );
+      } finally {
+        globalThis.window = originalWindow;
+      }
+    });
+
+    it('scans 1,000 DOM text nodes against 10,000 Collection Items efficiently', () => {
+      const items = Array.from({ length: 10000 }, (_, i) => ({
+        id: `item-${i}`,
+        title: `Collection Item ${i}`,
+        identifier: `ITEM-${String(i).padStart(5, '0')}`
+      }));
+
+      for (let i = 0; i < 1000; i++) {
+        const p = dom.createElement('p');
+        const text = i % 50 === 0
+          ? `Entry ${i} references ITEM-${String(i * 5).padStart(5, '0')} in list.`
+          : `Plain paragraph ${i} with no collection identifier.`;
+        p.appendChild(dom.createTextNode(text));
+        dom.doc.body.appendChild(p);
+      }
+
+      const start = performance.now();
+      const scanner = new IndicatorScanner({ root: dom.doc.body, items });
+      scanner.scan();
+      const elapsedMs = performance.now() - start;
+
+      const badges = dom.doc.body.querySelectorAll('.collection-identifier-mark');
+      assert.strictEqual(badges.length, 20, 'Should badge all 20 matching paragraphs');
+      assert.ok(elapsedMs < 500, `Expected 10k-item scan to finish quickly, took ${elapsedMs.toFixed(1)}ms`);
+    });
   });
 
   describe('Seam 4: Storage & Runtime Message Synchronization', () => {
@@ -761,6 +1018,134 @@ describe('In-Page DOM Text Scanner & Checkmark Indicator (Ticket #21)', () => {
       assert.strictEqual(badges[0].dataset.itemId, 'init-1');
 
       scanner.disconnect();
+    });
+
+    it('skips full-DOM rescan when storage onChanged fires without identifier map changes', async () => {
+      let storageChangeCallback = null;
+      const initialItems = [
+        { id: '1', title: 'Alpha Doc', identifier: 'ALP-1', tags: ['Read'] }
+      ];
+      const storageAdapter = {
+        get: async () => ({ items: initialItems }),
+        onChanged: (cb) => {
+          storageChangeCallback = cb;
+          return () => { storageChangeCallback = null; };
+        }
+      };
+
+      const p = dom.createElement('p');
+      p.appendChild(dom.createTextNode('Contains ALP-1 and BET-2.'));
+      dom.doc.body.appendChild(p);
+
+      const scanner = new IndicatorScanner({ root: dom.doc.body, storageAdapter });
+      await scanner.loadFromStorage();
+      scanner.scan();
+
+      assert.strictEqual(dom.doc.body.querySelectorAll('.collection-identifier-mark').length, 1);
+
+      let scanCalls = 0;
+      const originalScan = scanner.scan.bind(scanner);
+      scanner.scan = (...args) => {
+        scanCalls++;
+        return originalScan(...args);
+      };
+
+      // Tag-only edit and adding a Collection Item without an identifier should NOT trigger rescan
+      storageChangeCallback(
+        {
+          items: {
+            newValue: [
+              { id: '1', title: 'Alpha Doc', identifier: 'ALP-1', tags: ['Read', 'Updated'] },
+              { id: '2', title: 'Untagged Note', identifier: '' }
+            ]
+          }
+        },
+        'local'
+      );
+      assert.strictEqual(scanCalls, 0, 'Unchanged identifier map must not trigger rescan');
+
+      // Adding a new Collection Item with identifier BET-2 MUST trigger rescan without duplicating ALP-1
+      storageChangeCallback(
+        {
+          items: {
+            newValue: [
+              { id: '1', title: 'Alpha Doc', identifier: 'ALP-1', tags: ['Read', 'Updated'] },
+              { id: '3', title: 'Beta Doc', identifier: 'BET-2' }
+            ]
+          }
+        },
+        'local'
+      );
+      assert.strictEqual(scanCalls, 1, 'Added identifier must trigger rescan');
+
+      const badges = dom.doc.body.querySelectorAll('.collection-identifier-mark');
+      assert.strictEqual(badges.length, 2, 'Should badge BET-2 without duplicating ALP-1');
+      assert.deepStrictEqual(
+        badges.map((b) => b.dataset.itemId),
+        ['1', '3']
+      );
+
+      scanner.disconnect();
+    });
+
+    it('defaults to the shared ChromeStorageAdapter seam when no storageAdapter is passed', async () => {
+      let registeredListener = null;
+      const originalChrome = globalThis.chrome;
+      globalThis.chrome = {
+        storage: {
+          local: {
+            get: (keys, cb) => {
+              cb({
+                items: [{ id: 'c1', title: 'Chrome Item', identifier: 'CHR-1' }]
+              });
+            }
+          },
+          onChanged: {
+            addListener: (fn) => { registeredListener = fn; },
+            removeListener: (fn) => {
+              if (registeredListener === fn) registeredListener = null;
+            }
+          }
+        }
+      };
+
+      try {
+        const p = dom.createElement('p');
+        p.appendChild(dom.createTextNode('Tokens CHR-1 and CHR-2.'));
+        dom.doc.body.appendChild(p);
+
+        const scanner = new IndicatorScanner({ root: dom.doc.body });
+        await scanner.loadFromStorage();
+        scanner.scan();
+
+        assert.strictEqual(dom.doc.body.querySelectorAll('.collection-identifier-mark').length, 1);
+        assert.ok(registeredListener, 'Shared ChromeStorageAdapter must register chrome.storage.onChanged listener');
+
+        // Ignore non-local storage area updates
+        registeredListener(
+          { items: { newValue: [{ id: 'c1', title: 'Chrome Item', identifier: 'CHR-1' }, { id: 'c2', title: 'Sync Item', identifier: 'CHR-2' }] } },
+          'sync'
+        );
+        assert.strictEqual(dom.doc.body.querySelectorAll('.collection-identifier-mark').length, 1);
+
+        // React to local storage area updates
+        registeredListener(
+          { items: { newValue: [{ id: 'c1', title: 'Chrome Item', identifier: 'CHR-1' }, { id: 'c2', title: 'Local Item', identifier: 'CHR-2' }] } },
+          'local'
+        );
+        assert.strictEqual(dom.doc.body.querySelectorAll('.collection-identifier-mark').length, 2);
+
+        scanner.disconnect();
+        assert.strictEqual(registeredListener, null, 'disconnect() must unsubscribe shared ChromeStorageAdapter listener');
+      } finally {
+        globalThis.chrome = originalChrome;
+      }
+    });
+
+    it('exposes content/identifierMatcher.js and storageAdapter.js in manifest web_accessible_resources', () => {
+      const resources = (manifestJson.web_accessible_resources || []).flatMap((entry) => entry.resources || []);
+      assert.strictEqual(resources.includes('content/identifierMatcher.js'), true);
+      assert.strictEqual(resources.includes('storageAdapter.js'), true);
     });
   });
 

@@ -1,102 +1,16 @@
 // store.js - 深度資料模組 (Deep Collection Module)
 // 封裝所有項目 CRUD、標籤串聯異動、項目去重、ID/時間戳生成與儲存持久化
 
+import { MemoryStorageAdapter, ChromeStorageAdapter } from '../storageAdapter.js';
+
+export { MemoryStorageAdapter, ChromeStorageAdapter };
+
 export const UNTAGGED_TAG = '_UNTAGGED_';
 
 let idCounter = 0;
 function generateUniqueId() {
   idCounter = (idCounter + 1) % 100000;
   return `item-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${idCounter}`;
-}
-
-/**
- * 記憶體儲存適配器 (適用於測試環境與無瀏覽器運行環境)
- */
-export class MemoryStorageAdapter {
-  constructor(initialData = {}) {
-    this.data = {
-      items: initialData.items ? JSON.parse(JSON.stringify(initialData.items)) : [],
-      tags: initialData.tags ? JSON.parse(JSON.stringify(initialData.tags)) : [],
-      ...JSON.parse(JSON.stringify(initialData))
-    };
-    this.listeners = [];
-  }
-
-  async get(keys) {
-    const keyList = Array.isArray(keys) ? keys : [keys];
-    const result = {};
-    keyList.forEach(key => {
-      if (this.data[key] !== undefined) {
-        result[key] = JSON.parse(JSON.stringify(this.data[key]));
-      }
-    });
-    return result;
-  }
-
-  async set(itemsObject) {
-    const changes = {};
-    for (const [key, val] of Object.entries(itemsObject)) {
-      const oldVal = this.data[key];
-      this.data[key] = JSON.parse(JSON.stringify(val));
-      changes[key] = { oldValue: oldVal, newValue: this.data[key] };
-    }
-    this.listeners.forEach(fn => fn(changes, 'local'));
-  }
-
-  onChanged(callback) {
-    this.listeners.push(callback);
-    return () => {
-      this.listeners = this.listeners.filter(cb => cb !== callback);
-    };
-  }
-}
-
-/**
- * 瀏覽器 Chrome Storage 適配器
- */
-export class ChromeStorageAdapter {
-  async get(keys) {
-    return new Promise((resolve, reject) => {
-      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
-        return resolve({});
-      }
-      chrome.storage.local.get(keys, (result) => {
-        if (chrome.runtime && chrome.runtime.lastError) {
-          reject(chrome.runtime.lastError);
-        } else {
-          resolve(result);
-        }
-      });
-    });
-  }
-
-  async set(itemsObject) {
-    return new Promise((resolve, reject) => {
-      if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
-        return resolve();
-      }
-      chrome.storage.local.set(itemsObject, () => {
-        if (chrome.runtime && chrome.runtime.lastError) {
-          reject(chrome.runtime.lastError);
-        } else {
-          resolve();
-        }
-      });
-    });
-  }
-
-  onChanged(callback) {
-    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
-      const listener = (changes, area) => {
-        if (area === 'local') {
-          callback(changes, area);
-        }
-      };
-      chrome.storage.onChanged.addListener(listener);
-      return () => chrome.storage.onChanged.removeListener(listener);
-    }
-    return () => {};
-  }
 }
 
 /**
