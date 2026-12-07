@@ -68,7 +68,9 @@
     {
       "resources": [
         "content/indicatorScanner.js",
-        "content/shortcutHandler.js"
+        "content/identifierMatcher.js",
+        "content/shortcutHandler.js",
+        "storageAdapter.js"
       ],
       "matches": [
         "http://*/*",

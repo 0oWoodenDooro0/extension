@@ -2,6 +2,9 @@
 // In-page DOM text scanner that inspects visible text nodes and anchor tags against collected identifiers
 // and injects isolated inline checkmark indicator badges directly behind matches.
 
+import { IdentifierMatcher } from './identifierMatcher.js';
+import { ChromeStorageAdapter } from '../storageAdapter.js';
+
 const IGNORED_TAGS = new Set([
   'SCRIPT',
   'STYLE',
@@ -16,92 +19,182 @@ const IGNORED_TAGS = new Set([
   'OPTION'
 ]);
 
-function escapeRegExp(string) {
-  return string.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function isBadgeElement(node) {
+  return Boolean(
+    node &&
+    node.nodeType === 1 &&
+    node.classList &&
+    (node.classList.contains('collection-identifier-mark') ||
+      node.classList.contains('collection-identifier-tooltip'))
+  );
 }
 
-/**
- * Builds a regex pattern matching an identifier as a token
- */
-function buildTokenPattern(identifier) {
-  const escaped = escapeRegExp(identifier.trim());
-  const startsWithWord = /^\w/.test(escaped);
-  const endsWithWord = /\w$/.test(escaped);
-
-  const prefix = startsWithWord ? '(?<!\\w)' : '';
-  const suffix = endsWithWord ? '(?!\\w)' : '';
-  return `${prefix}${escaped}${suffix}`;
-}
-
-/**
- * Checks whether an element is visible
- */
-function isElementVisible(el) {
-  if (!el || el.nodeType !== 1) return true;
-  if (el.hidden) return false;
+function isInlineHidden(el) {
+  if (!el || el.nodeType !== 1) return false;
+  if (el.hidden) return true;
   if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) {
-    return false;
+    return true;
   }
-  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+  return false;
+}
+
+function isSkippedElement(el) {
+  return (
+    IGNORED_TAGS.has(el.tagName.toUpperCase()) ||
+    isBadgeElement(el) ||
+    isInlineHidden(el)
+  );
+}
+
+function isComputedElementVisible(el, visibilityCache) {
+  if (!el || el.nodeType !== 1) return true;
+  const cached = visibilityCache.get(el);
+  if (cached !== undefined) return cached;
+
+  let visible = !isInlineHidden(el);
+  if (visible && typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
     try {
       const style = window.getComputedStyle(el);
       if (style && (style.display === 'none' || style.visibility === 'hidden')) {
-        return false;
+        visible = false;
       }
     } catch {
       // ignore
     }
   }
+
+  visibilityCache.set(el, visible);
+  return visible;
+}
+
+function isSubtreeComputedVisible(startEl, stopRoot, visibilityCache) {
+  let current = startEl;
+  while (current) {
+    if (current.nodeType === 1 && !isComputedElementVisible(current, visibilityCache)) {
+      return false;
+    }
+    if (current === stopRoot) break;
+    current = current.parentElement || current.parentNode;
+  }
   return true;
+}
+
+function isWithinRoot(node, boundaryRoot) {
+  if (!boundaryRoot) return true;
+  let current = node;
+  while (current) {
+    if (current === boundaryRoot) return true;
+    current = current.parentNode;
+  }
+  return false;
+}
+
+function hasIgnoredOrHiddenAncestor(node, stopRoot) {
+  let current = node.parentElement || node.parentNode;
+  while (current) {
+    if (current.nodeType === 1 && isSkippedElement(current)) {
+      return true;
+    }
+    if (current === stopRoot) break;
+    current = current.parentElement || current.parentNode;
+  }
+  return false;
+}
+
+function deduplicateRoots(nodes, boundaryRoot) {
+  const connected = [];
+  for (const node of nodes) {
+    if (node && isWithinRoot(node, boundaryRoot)) {
+      connected.push(node);
+    }
+  }
+  if (connected.length <= 1) return connected;
+
+  const nodeSet = new Set(connected);
+  const deduplicated = [];
+  for (const node of connected) {
+    let parent = node.parentNode;
+    let coveredByAncestor = false;
+    while (parent) {
+      if (nodeSet.has(parent)) {
+        coveredByAncestor = true;
+        break;
+      }
+      if (parent === boundaryRoot) break;
+      parent = parent.parentNode;
+    }
+    if (!coveredByAncestor) {
+      deduplicated.push(node);
+    }
+  }
+  return deduplicated;
 }
 
 export class IndicatorScanner {
   constructor(options = {}) {
     this.root = options.root || (typeof document !== 'undefined' ? document.body : null);
-    this.storageAdapter = options.storageAdapter || null;
+    this.storageAdapter = options.storageAdapter || new ChromeStorageAdapter();
     this.onBadgeClick = options.onBadgeClick || null;
     this.debounceMs = options.debounceMs !== undefined ? options.debounceMs : 150;
     this.isScanning = false;
     this.debounceTimer = null;
     this.observer = null;
+    this.observedRoot = null;
     this.storageUnsubscribe = null;
     this.messageListener = null;
+    this.items = [];
+    this.identifierMap = new Map();
+    this.matcher = new IdentifierMatcher();
+    this.scannedTextNodes = new WeakSet();
+    this.pendingRoots = new Set();
 
     this.setItems(options.items || []);
   }
 
+  /**
+   * Updates the active Collection Items and diffs the identifier map.
+   * Returns true if at least one new identifier was added (warranting a rescan).
+   */
   setItems(items) {
-    if (!Array.isArray(items)) {
-      this.items = [];
-      this.identifierMap = new Map();
-      this.combinedRegex = null;
-      return;
-    }
+    const nextItems = Array.isArray(items)
+      ? items.filter(
+          (item) => item && typeof item.identifier === 'string' && item.identifier.trim().length > 0
+        )
+      : [];
 
-    // Keep active Collection Items with non-empty identifiers
-    this.items = items.filter(
-      (item) => item && typeof item.identifier === 'string' && item.identifier.trim().length > 0
-    );
-
-    this.identifierMap = new Map();
-    const patterns = [];
-
-    for (const item of this.items) {
-      const cleanIdent = item.identifier.trim();
-      const lower = cleanIdent.toLowerCase();
-      if (!this.identifierMap.has(lower)) {
-        this.identifierMap.set(lower, item);
-        patterns.push(buildTokenPattern(cleanIdent));
+    const nextMap = new Map();
+    for (const item of nextItems) {
+      const lower = item.identifier.trim().toLowerCase();
+      if (!nextMap.has(lower)) {
+        nextMap.set(lower, item);
       }
     }
 
-    if (patterns.length > 0) {
-      // Sort patterns by length descending to match longer identifiers first
-      patterns.sort((a, b) => b.length - a.length);
-      this.combinedRegex = new RegExp(patterns.join('|'), 'gi');
-    } else {
-      this.combinedRegex = null;
+    let hasAddedKey = false;
+    let hasMetadataChange = false;
+    for (const [lower, item] of nextMap) {
+      const prev = this.identifierMap.get(lower);
+      if (!prev) {
+        hasAddedKey = true;
+        break;
+      }
+      if (prev.id !== item.id || prev.title !== item.title || prev.identifier !== item.identifier) {
+        hasMetadataChange = true;
+      }
     }
+
+    const keysChanged = hasAddedKey || nextMap.size !== this.identifierMap.size;
+    if (!keysChanged && !hasMetadataChange) {
+      return false;
+    }
+
+    this.items = nextItems;
+    this.identifierMap = nextMap;
+    this.matcher.build(nextItems);
+    if (keysChanged) {
+      this.scannedTextNodes = new WeakSet();
+    }
+    return hasAddedKey;
   }
 
   createBadgeElement(item) {
@@ -156,77 +249,105 @@ export class IndicatorScanner {
   }
 
   scan(targetNode = null) {
-    if (!this.combinedRegex || this.items.length === 0) return;
+    if (this.matcher.size === 0) return;
     const rootNode = targetNode || this.root;
     if (!rootNode) return;
+    this._scanRoots([rootNode]);
+  }
+
+  _scanRoots(roots) {
+    if (this.matcher.size === 0 || roots.length === 0) return;
 
     this.isScanning = true;
     try {
-      this.scanTextNodes(rootNode);
+      // Phase 1: Collect unscanned text nodes (no getComputedStyle, no DOM writes).
+      const textNodes = [];
+      const walk = (node) => {
+        if (!node) return;
+        if (node.nodeType === 1) {
+          if (isSkippedElement(node)) {
+            return;
+          }
+          if (node.childNodes) {
+            const children = Array.from(node.childNodes);
+            for (const child of children) {
+              walk(child);
+            }
+          }
+        } else if (node.nodeType === 3) {
+          if (!this.scannedTextNodes.has(node)) {
+            textNodes.push(node);
+          }
+        }
+      };
+
+      const boundaryRoot = this.observedRoot || this.root;
+      for (const rootNode of roots) {
+        if (!rootNode) continue;
+        if (rootNode !== boundaryRoot && hasIgnoredOrHiddenAncestor(rootNode, boundaryRoot)) {
+          continue;
+        }
+        walk(rootNode);
+      }
+
+      if (textNodes.length === 0) return;
+
+      // Phase 2: Pure in-memory linear-time matching.
+      const matchedEntries = [];
+      for (const textNode of textNodes) {
+        if (!textNode.parentNode) continue;
+        const parent = textNode.parentElement || textNode.parentNode;
+        if (isBadgeElement(parent)) continue;
+
+        const value = textNode.nodeValue;
+        if (!value) {
+          this.scannedTextNodes.add(textNode);
+          continue;
+        }
+
+        const matches = this.matcher.findMatches(value);
+        if (matches.length === 0) {
+          this.scannedTextNodes.add(textNode);
+          continue;
+        }
+        matchedEntries.push({ textNode, matches });
+      }
+
+      if (matchedEntries.length === 0) return;
+
+      // Phase 3: Batched computed-style visibility reads (strictly before any DOM write).
+      const visibleEntries = [];
+      const visibilityCache = new Map();
+      for (const entry of matchedEntries) {
+        const parent = entry.textNode.parentElement || entry.textNode.parentNode;
+        if (isSubtreeComputedVisible(parent, boundaryRoot, visibilityCache)) {
+          visibleEntries.push(entry);
+        }
+      }
+
+      // Phase 4: Batched DOM writes (splitText + insertBefore).
+      for (const { textNode, matches } of visibleEntries) {
+        this._applyMatchesToTextNode(textNode, matches);
+      }
     } finally {
       this.isScanning = false;
     }
   }
 
-  scanTextNodes(container) {
-    const textNodes = [];
-
-    const walk = (node) => {
-      if (!node) return;
-      if (node.nodeType === 1) { // ELEMENT_NODE
-        const tag = node.tagName.toUpperCase();
-        if (IGNORED_TAGS.has(tag)) return;
-        if (node.classList && (node.classList.contains('collection-identifier-mark') || node.classList.contains('collection-identifier-tooltip'))) {
-          return;
-        }
-        if (!isElementVisible(node)) return;
-      } else if (node.nodeType === 3) { // TEXT_NODE
-        textNodes.push(node);
-        return;
-      }
-
-      if (node.childNodes) {
-        const children = Array.from(node.childNodes);
-        for (const child of children) {
-          walk(child);
-        }
-      }
-    };
-
-    walk(container);
-
-    for (const textNode of textNodes) {
-      this.processTextNode(textNode);
-    }
-  }
-
-  processTextNode(textNode) {
+  _applyMatchesToTextNode(textNode, matches) {
     if (!textNode || !textNode.parentNode || !textNode.nodeValue) return;
-
-    // Check parent element
-    const parent = textNode.parentElement || textNode.parentNode;
-    if (parent && parent.classList && (parent.classList.contains('collection-identifier-mark') || parent.classList.contains('collection-identifier-tooltip'))) {
-      return;
-    }
+    this.scannedTextNodes.add(textNode);
 
     let currentNode = textNode;
-    const regex = new RegExp(this.combinedRegex.source, this.combinedRegex.flags);
+    let offset = 0;
 
-    let match;
-    while (currentNode && currentNode.nodeValue && (match = regex.exec(currentNode.nodeValue)) !== null) {
-      const matchText = match[0];
-      const matchIndex = match.index;
-      const matchLength = matchText.length;
-
-      const item = this.identifierMap.get(matchText.toLowerCase());
-      if (!item) {
-        // No item matched this token
-        continue;
-      }
+    for (const match of matches) {
+      const relativeStart = match.start - offset;
+      const matchLength = match.end - match.start;
 
       // Check if node is already badged directly behind
       if (
-        matchIndex + matchLength === currentNode.nodeValue.length &&
+        relativeStart + matchLength === currentNode.nodeValue.length &&
         currentNode.nextSibling &&
         currentNode.nextSibling.classList &&
         currentNode.nextSibling.classList.contains('collection-identifier-mark')
@@ -236,18 +357,22 @@ export class IndicatorScanner {
 
       // Split text node:
       // 1. Text before match
-      const matchedNode = currentNode.splitText(matchIndex);
+      const matchedNode = currentNode.splitText(relativeStart);
       // 2. Text after match
       const remainingNode = matchedNode.splitText(matchLength);
 
+      this.scannedTextNodes.add(currentNode);
+      this.scannedTextNodes.add(matchedNode);
+      this.scannedTextNodes.add(remainingNode);
+
       // Create and inject badge directly behind matchedNode
-      const badge = this.createBadgeElement(item);
+      const badge = this.createBadgeElement(match.item);
       if (matchedNode.parentNode) {
         matchedNode.parentNode.insertBefore(badge, remainingNode);
       }
 
       currentNode = remainingNode;
-      regex.lastIndex = 0;
+      offset = match.end;
     }
   }
 
@@ -257,7 +382,14 @@ export class IndicatorScanner {
     }
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      this.scan();
+      if (this.pendingRoots.size > 0) {
+        const queued = Array.from(this.pendingRoots);
+        this.pendingRoots.clear();
+        const roots = deduplicateRoots(queued, this.observedRoot || this.root);
+        this._scanRoots(roots);
+      } else {
+        this.scan();
+      }
     }, this.debounceMs);
   }
 
@@ -274,30 +406,34 @@ export class IndicatorScanner {
       this.observer.disconnect();
     }
 
+    this.observedRoot = rootNode;
+
     this.observer = new ObserverClass((mutations) => {
       if (this.isScanning) return;
 
-      let hasRelevantChange = false;
+      let queuedAny = false;
       for (const mutation of mutations) {
-        if (mutation.type === 'childList') {
-          const added = mutation.addedNodes || [];
-          for (const node of added) {
-            if (
-              node.nodeType === 1 &&
-              node.classList &&
-              (node.classList.contains('collection-identifier-mark') ||
-                node.classList.contains('collection-identifier-tooltip'))
-            ) {
+        if (mutation.type !== 'childList') continue;
+        const added = mutation.addedNodes || [];
+        for (const node of added) {
+          if (!node) continue;
+          if (node.nodeType === 1) {
+            if (IGNORED_TAGS.has(node.tagName.toUpperCase()) || isBadgeElement(node)) {
               continue;
             }
-            hasRelevantChange = true;
-            break;
+            this.pendingRoots.add(node);
+            queuedAny = true;
+          } else if (node.nodeType === 3) {
+            if (this.scannedTextNodes.has(node)) {
+              continue;
+            }
+            this.pendingRoots.add(node);
+            queuedAny = true;
           }
         }
-        if (hasRelevantChange) break;
       }
 
-      if (hasRelevantChange) {
+      if (queuedAny) {
         this.debouncedScan();
       }
     });
@@ -313,9 +449,11 @@ export class IndicatorScanner {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    this.pendingRoots.clear();
     if (this.observer) {
       this.observer.disconnect();
       this.observer = null;
+      this.observedRoot = null;
     }
     if (typeof this.storageUnsubscribe === 'function') {
       this.storageUnsubscribe();
@@ -334,27 +472,12 @@ export class IndicatorScanner {
       items = res?.items || [];
       if (typeof this.storageAdapter.onChanged === 'function' && !this.storageUnsubscribe) {
         this.storageUnsubscribe = this.storageAdapter.onChanged((changes) => {
-          if (changes && changes.items && changes.items.newValue) {
-            this.setItems(changes.items.newValue);
-            this.scan();
+          if (changes && changes.items && Array.isArray(changes.items.newValue)) {
+            if (this.setItems(changes.items.newValue)) {
+              this.scan();
+            }
           }
         });
-      }
-    } else if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      items = await new Promise((resolve) => {
-        chrome.storage.local.get(['items'], (result) => {
-          resolve(result?.items || []);
-        });
-      });
-      if (chrome.storage.onChanged && !this.storageUnsubscribe) {
-        const listener = (changes, area) => {
-          if (area === 'local' && changes.items && changes.items.newValue) {
-            this.setItems(changes.items.newValue);
-            this.scan();
-          }
-        };
-        chrome.storage.onChanged.addListener(listener);
-        this.storageUnsubscribe = () => chrome.storage.onChanged.removeListener(listener);
       }
     }
 
@@ -367,12 +490,14 @@ export class IndicatorScanner {
       this.messageListener = (request, sender, sendResponse) => {
         if (!request || typeof request !== 'object') return false;
         if (request.action === 'updateIdentifiers' && Array.isArray(request.items)) {
-          this.setItems(request.items);
-          this.scan();
+          if (this.setItems(request.items)) {
+            this.scan();
+          }
           if (typeof sendResponse === 'function') sendResponse({ success: true });
           return true;
         }
         if (request.action === 'rescanIdentifiers') {
+          this.scannedTextNodes = new WeakSet();
           this.scan();
           if (typeof sendResponse === 'function') sendResponse({ success: true });
           return true;
@@ -417,4 +542,3 @@ if (
     });
   }
 }
-
