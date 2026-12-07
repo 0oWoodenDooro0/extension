@@ -1,5 +1,6 @@
 import { initializeSearchShortcuts, performSearch } from './utils.js';
-import { collectionStore, ChromeStorageAdapter } from './sidebar/store.js';
+import { ChromeStorageAdapter } from './storageAdapter.js';
+import { collectionStore } from './sidebar/store.js';
 import { searchEngineStore } from './searchEngineStore.js';
 import { identifierRuleStore } from './identifierRuleStore.js';
 import { GoogleDriveAdapter } from './sidebar/googleDriveAdapter.js';

@@ -5,10 +5,13 @@
  */
 export class MemoryStorageAdapter {
   constructor(initialData = {}) {
+    const clonedInitial = JSON.parse(JSON.stringify(initialData));
     this.data = {
-      items: initialData.items ? JSON.parse(JSON.stringify(initialData.items)) : [],
-      tags: initialData.tags ? JSON.parse(JSON.stringify(initialData.tags)) : [],
-      ...JSON.parse(JSON.stringify(initialData))
+      items: [],
+      tags: [],
+      searchEngines: [],
+      identifierRules: [],
+      ...clonedInitial
     };
     this.listeners = [];
   }

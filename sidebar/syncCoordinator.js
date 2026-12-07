@@ -12,10 +12,26 @@ export const SYNC_STATUS = {
 
 function arraysEqual(arr1, arr2) {
   if (!Array.isArray(arr1) || !Array.isArray(arr2)) return arr1 === arr2;
-  if (arr1.length !== arr2.length) return false;
+  const len = arr1.length;
+  if (len !== arr2.length) return false;
+  if (len === 0) return true;
+  if (len === 1) return arr1[0] === arr2[0];
+
+  let sameOrder = true;
+  for (let i = 0; i < len; i++) {
+    if (arr1[i] !== arr2[i]) {
+      sameOrder = false;
+      break;
+    }
+  }
+  if (sameOrder) return true;
+
   const s1 = [...arr1].sort();
   const s2 = [...arr2].sort();
-  return s1.every((val, idx) => val === s2[idx]);
+  for (let i = 0; i < len; i++) {
+    if (s1[i] !== s2[i]) return false;
+  }
+  return true;
 }
 
 function isItemContentEqual(a, b) {
@@ -35,25 +51,8 @@ function isEngineContentEqual(a, b) {
   if (a.urlTemplate !== b.urlTemplate) return false;
   if ((a.queryRegex || null) !== (b.queryRegex || null)) return false;
   if ((a.queryReplacement || null) !== (b.queryReplacement || null)) return false;
+  if ((a.shortcut || null) !== (b.shortcut || null)) return false;
   return true;
-}
-
-function isItemModified(item, baseItem) {
-  if (!item && !baseItem) return false;
-  if (!item || !baseItem) return true;
-  const itemTime = Number(item.updatedAt || item.addDate || 0);
-  const baseTime = Number(baseItem.updatedAt || baseItem.addDate || 0);
-  if (itemTime > baseTime) return true;
-  return !isItemContentEqual(item, baseItem);
-}
-
-function isEngineModified(eng, baseEng) {
-  if (!eng && !baseEng) return false;
-  if (!eng || !baseEng) return true;
-  const engTime = Number(eng.updatedAt || 0);
-  const baseTime = Number(baseEng.updatedAt || 0);
-  if (engTime > baseTime) return true;
-  return !isEngineContentEqual(eng, baseEng);
 }
 
 function isRuleContentEqual(a, b) {
@@ -62,17 +61,199 @@ function isRuleContentEqual(a, b) {
   if ((a.urlPattern || null) !== (b.urlPattern || null)) return false;
   if ((a.extractionRegex || null) !== (b.extractionRegex || null)) return false;
   if ((a.captureGroup || 1) !== (b.captureGroup || 1)) return false;
+  if ((a.replacementTemplate || null) !== (b.replacementTemplate || null)) return false;
   if ((a.enabled !== false) !== (b.enabled !== false)) return false;
   return true;
 }
 
-function isRuleModified(rule, baseRule) {
-  if (!rule && !baseRule) return false;
-  if (!rule || !baseRule) return true;
-  const ruleTime = Number(rule.updatedAt || 0);
-  const baseTime = Number(baseRule.updatedAt || 0);
-  if (ruleTime > baseTime) return true;
-  return !isRuleContentEqual(rule, baseRule);
+const ITEM_ENTITY = {
+  getKey: (item) => item && (item.id || item.url),
+  getTimestamp: (item) => Number(item.updatedAt || item.addDate || 0),
+  isContentEqual: isItemContentEqual
+};
+
+const ENGINE_ENTITY = {
+  getKey: (eng) => eng && (eng.id || eng.urlTemplate),
+  getTimestamp: (eng) => Number(eng.updatedAt || 0),
+  isContentEqual: isEngineContentEqual
+};
+
+const RULE_ENTITY = {
+  getKey: (rule) => rule && rule.id,
+  getTimestamp: (rule) => Number(rule.updatedAt || 0),
+  isContentEqual: isRuleContentEqual
+};
+
+function isEntityModified(entity, baseEntity, descriptor) {
+  if (!entity && !baseEntity) return false;
+  if (!entity || !baseEntity) return true;
+  if (descriptor.getTimestamp(entity) > descriptor.getTimestamp(baseEntity)) return true;
+  return !descriptor.isContentEqual(entity, baseEntity);
+}
+
+function isEntityEqual(a, b, descriptor) {
+  if (!a || !b) return a === b;
+  if (descriptor.getTimestamp(a) !== descriptor.getTimestamp(b)) return false;
+  return descriptor.isContentEqual(a, b);
+}
+
+function areEntityListsEqual(listA, listB, descriptor) {
+  const arrA = Array.isArray(listA) ? listA : [];
+  const arrB = Array.isArray(listB) ? listB : [];
+  const len = arrA.length;
+  if (len !== arrB.length) return false;
+  if (len === 0) return true;
+
+  // Fast path when both arrays share the same order (avoids allocating a Map)
+  let aligned = true;
+  for (let i = 0; i < len; i++) {
+    const a = arrA[i];
+    const b = arrB[i];
+    const keyA = descriptor.getKey(a);
+    const keyB = descriptor.getKey(b);
+    if (!keyA || keyA !== keyB) {
+      aligned = false;
+      break;
+    }
+    if (!isEntityEqual(a, b, descriptor)) {
+      return false;
+    }
+  }
+  if (aligned) return true;
+
+  const mapB = new Map();
+  for (const entity of arrB) {
+    const key = descriptor.getKey(entity);
+    if (key) {
+      mapB.set(key, entity);
+    }
+  }
+  for (const entityA of arrA) {
+    const key = descriptor.getKey(entityA);
+    const entityB = mapB.get(key);
+    if (!entityB || !isEntityEqual(entityA, entityB, descriptor)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function twoWayMergeEntityList(localList, cloudList, descriptor) {
+  const localArr = Array.isArray(localList) ? localList : [];
+  const cloudArr = Array.isArray(cloudList) ? cloudList : [];
+  const entityMap = new Map();
+
+  for (const cloudEntity of cloudArr) {
+    const key = descriptor.getKey(cloudEntity);
+    if (key) {
+      entityMap.set(key, { ...cloudEntity });
+    }
+  }
+
+  for (const localEntity of localArr) {
+    const key = descriptor.getKey(localEntity);
+    if (!key) continue;
+    if (!entityMap.has(key)) {
+      entityMap.set(key, { ...localEntity });
+    } else {
+      const cloudEntity = entityMap.get(key);
+      if (descriptor.getTimestamp(localEntity) >= descriptor.getTimestamp(cloudEntity)) {
+        entityMap.set(key, { ...cloudEntity, ...localEntity });
+      }
+    }
+  }
+
+  return Array.from(entityMap.values());
+}
+
+function threeWayMergeEntityList(localList, cloudList, baseList, descriptor) {
+  const localArr = Array.isArray(localList) ? localList : [];
+  const cloudArr = Array.isArray(cloudList) ? cloudList : [];
+  const baseArr = Array.isArray(baseList) ? baseList : [];
+
+  const localMap = new Map();
+  for (const entity of localArr) {
+    const key = descriptor.getKey(entity);
+    if (key) localMap.set(key, entity);
+  }
+
+  const cloudMap = new Map();
+  for (const entity of cloudArr) {
+    const key = descriptor.getKey(entity);
+    if (key) cloudMap.set(key, entity);
+  }
+
+  const baseMap = new Map();
+  for (const entity of baseArr) {
+    const key = descriptor.getKey(entity);
+    if (key) baseMap.set(key, entity);
+  }
+
+  const allKeys = new Set(localMap.keys());
+  for (const key of cloudMap.keys()) allKeys.add(key);
+  for (const key of baseMap.keys()) allKeys.add(key);
+
+  const merged = [];
+
+  for (const key of allKeys) {
+    const localEntity = localMap.get(key);
+    const cloudEntity = cloudMap.get(key);
+    const baseEntity = baseMap.get(key);
+
+    if (localEntity && cloudEntity && baseEntity) {
+      const localMod = isEntityModified(localEntity, baseEntity, descriptor);
+      const cloudMod = isEntityModified(cloudEntity, baseEntity, descriptor);
+
+      if (!cloudMod) {
+        merged.push({ ...localEntity });
+      } else if (!localMod) {
+        merged.push({ ...cloudEntity });
+      } else if (descriptor.getTimestamp(localEntity) >= descriptor.getTimestamp(cloudEntity)) {
+        merged.push({ ...cloudEntity, ...localEntity });
+      } else {
+        merged.push({ ...localEntity, ...cloudEntity });
+      }
+    } else if (!localEntity && cloudEntity && baseEntity) {
+      if (isEntityModified(cloudEntity, baseEntity, descriptor)) {
+        merged.push({ ...cloudEntity });
+      }
+    } else if (localEntity && !cloudEntity && baseEntity) {
+      if (isEntityModified(localEntity, baseEntity, descriptor)) {
+        merged.push({ ...localEntity });
+      }
+    } else if (localEntity && !cloudEntity && !baseEntity) {
+      merged.push({ ...localEntity });
+    } else if (!localEntity && cloudEntity && !baseEntity) {
+      merged.push({ ...cloudEntity });
+    } else if (localEntity && cloudEntity && !baseEntity) {
+      if (descriptor.getTimestamp(localEntity) >= descriptor.getTimestamp(cloudEntity)) {
+        merged.push({ ...cloudEntity, ...localEntity });
+      } else {
+        merged.push({ ...localEntity, ...cloudEntity });
+      }
+    }
+  }
+
+  return merged;
+}
+
+function cloneCollectionItem(item) {
+  if (!item || typeof item !== 'object') return item;
+  const copy = { ...item };
+  if (Array.isArray(item.tags)) copy.tags = [...item.tags];
+  if (Array.isArray(item.actors)) copy.actors = [...item.actors];
+  return copy;
+}
+
+function cloneUnifiedBackup(data) {
+  if (!data || typeof data !== 'object') return null;
+  return {
+    version: data.version || 1,
+    items: Array.isArray(data.items) ? data.items.map(cloneCollectionItem) : [],
+    tags: Array.isArray(data.tags) ? [...data.tags] : [],
+    searchEngines: Array.isArray(data.searchEngines) ? data.searchEngines.map(e => ({ ...e })) : [],
+    identifierRules: Array.isArray(data.identifierRules) ? data.identifierRules.map(r => ({ ...r })) : []
+  };
 }
 
 /**
@@ -81,63 +262,13 @@ function isRuleModified(rule, baseRule) {
 export function isUnifiedDataEqual(dataA, dataB) {
   if (!dataA || !dataB) return dataA === dataB;
 
-  const itemsA = Array.isArray(dataA.items) ? dataA.items : [];
-  const itemsB = Array.isArray(dataB.items) ? dataB.items : [];
-  if (itemsA.length !== itemsB.length) return false;
-
   const tagsA = Array.isArray(dataA.tags) ? dataA.tags : [];
   const tagsB = Array.isArray(dataB.tags) ? dataB.tags : [];
   if (tagsA.length !== tagsB.length || !tagsA.every((t, i) => t === tagsB[i])) return false;
 
-  const enginesA = Array.isArray(dataA.searchEngines) ? dataA.searchEngines : [];
-  const enginesB = Array.isArray(dataB.searchEngines) ? dataB.searchEngines : [];
-  if (enginesA.length !== enginesB.length) return false;
-
-  const mapBItems = new Map();
-  for (const item of itemsB) {
-    if (item && (item.id || item.url)) {
-      mapBItems.set(item.id || item.url, item);
-    }
-  }
-  for (const itemA of itemsA) {
-    const key = itemA && (itemA.id || itemA.url);
-    const itemB = mapBItems.get(key);
-    if (!itemB || isItemModified(itemA, itemB) || !isItemContentEqual(itemA, itemB)) {
-      return false;
-    }
-  }
-
-  const mapBEngines = new Map();
-  for (const eng of enginesB) {
-    if (eng && (eng.id || eng.urlTemplate)) {
-      mapBEngines.set(eng.id || eng.urlTemplate, eng);
-    }
-  }
-  for (const engA of enginesA) {
-    const key = engA && (engA.id || engA.urlTemplate);
-    const engB = mapBEngines.get(key);
-    if (!engB || isEngineModified(engA, engB) || !isEngineContentEqual(engA, engB)) {
-      return false;
-    }
-  }
-
-  const rulesA = Array.isArray(dataA.identifierRules) ? dataA.identifierRules : [];
-  const rulesB = Array.isArray(dataB.identifierRules) ? dataB.identifierRules : [];
-  if (rulesA.length !== rulesB.length) return false;
-
-  const mapBRules = new Map();
-  for (const rule of rulesB) {
-    if (rule && rule.id) {
-      mapBRules.set(rule.id, rule);
-    }
-  }
-  for (const ruleA of rulesA) {
-    const key = ruleA && ruleA.id;
-    const ruleB = mapBRules.get(key);
-    if (!ruleB || isRuleModified(ruleA, ruleB) || !isRuleContentEqual(ruleA, ruleB)) {
-      return false;
-    }
-  }
+  if (!areEntityListsEqual(dataA.items, dataB.items, ITEM_ENTITY)) return false;
+  if (!areEntityListsEqual(dataA.searchEngines, dataB.searchEngines, ENGINE_ENTITY)) return false;
+  if (!areEntityListsEqual(dataA.identifierRules, dataB.identifierRules, RULE_ENTITY)) return false;
 
   return true;
 }
@@ -147,32 +278,6 @@ export function isUnifiedDataEqual(dataA, dataB) {
  * 用於無基準快照 (首次同步或升級過渡) 時進行聯集保護，防止資料誤刪
  */
 export function twoWayMergeUnifiedData(localData, cloudData) {
-  const localItems = Array.isArray(localData?.items) ? localData.items : [];
-  const cloudItems = Array.isArray(cloudData?.items) ? cloudData.items : [];
-
-  const itemMap = new Map();
-  for (const item of cloudItems) {
-    if (item && (item.id || item.url)) {
-      const key = item.id || item.url;
-      itemMap.set(key, { ...item });
-    }
-  }
-
-  for (const localItem of localItems) {
-    if (!localItem || (!localItem.id && !localItem.url)) continue;
-    const key = localItem.id || localItem.url;
-    if (!itemMap.has(key)) {
-      itemMap.set(key, { ...localItem });
-    } else {
-      const cloudItem = itemMap.get(key);
-      const localTime = Number(localItem.updatedAt || localItem.addDate || 0);
-      const cloudTime = Number(cloudItem.updatedAt || cloudItem.addDate || 0);
-      if (localTime >= cloudTime) {
-        itemMap.set(key, { ...cloudItem, ...localItem });
-      }
-    }
-  }
-
   const localTags = Array.isArray(localData?.tags) ? localData.tags : [];
   const cloudTags = Array.isArray(cloudData?.tags) ? cloudData.tags : [];
   const tagSet = new Set(localTags);
@@ -182,62 +287,12 @@ export function twoWayMergeUnifiedData(localData, cloudData) {
     }
   }
 
-  const localEngines = Array.isArray(localData?.searchEngines) ? localData.searchEngines : [];
-  const cloudEngines = Array.isArray(cloudData?.searchEngines) ? cloudData.searchEngines : [];
-  const engineMap = new Map();
-
-  for (const eng of cloudEngines) {
-    if (eng && (eng.id || eng.urlTemplate)) {
-      const key = eng.id || eng.urlTemplate;
-      engineMap.set(key, { ...eng });
-    }
-  }
-
-  for (const eng of localEngines) {
-    if (!eng || (!eng.id && !eng.urlTemplate)) continue;
-    const key = eng.id || eng.urlTemplate;
-    if (!engineMap.has(key)) {
-      engineMap.set(key, { ...eng });
-    } else {
-      const cloudEng = engineMap.get(key);
-      const localTime = Number(eng.updatedAt || 0);
-      const cloudTime = Number(cloudEng.updatedAt || 0);
-      if (localTime >= cloudTime) {
-        engineMap.set(key, { ...cloudEng, ...eng });
-      }
-    }
-  }
-
-  const localRules = Array.isArray(localData?.identifierRules) ? localData.identifierRules : [];
-  const cloudRules = Array.isArray(cloudData?.identifierRules) ? cloudData.identifierRules : [];
-  const ruleMap = new Map();
-
-  for (const rule of cloudRules) {
-    if (rule && rule.id) {
-      ruleMap.set(rule.id, { ...rule });
-    }
-  }
-
-  for (const rule of localRules) {
-    if (!rule || !rule.id) continue;
-    if (!ruleMap.has(rule.id)) {
-      ruleMap.set(rule.id, { ...rule });
-    } else {
-      const cloudRule = ruleMap.get(rule.id);
-      const localTime = Number(rule.updatedAt || 0);
-      const cloudTime = Number(cloudRule.updatedAt || 0);
-      if (localTime >= cloudTime) {
-        ruleMap.set(rule.id, { ...cloudRule, ...rule });
-      }
-    }
-  }
-
   return {
     version: 1,
-    items: Array.from(itemMap.values()),
+    items: twoWayMergeEntityList(localData?.items, cloudData?.items, ITEM_ENTITY),
     tags: Array.from(tagSet),
-    searchEngines: Array.from(engineMap.values()),
-    identifierRules: Array.from(ruleMap.values())
+    searchEngines: twoWayMergeEntityList(localData?.searchEngines, cloudData?.searchEngines, ENGINE_ENTITY),
+    identifierRules: twoWayMergeEntityList(localData?.identifierRules, cloudData?.identifierRules, RULE_ENTITY)
   };
 }
 
@@ -250,114 +305,14 @@ export function twoWayMergeUnifiedData(localData, cloudData) {
  * @param {Object} localData - 本機目前資料
  * @param {Object} cloudData - 雲端下載資料
  * @param {Object} baseData - 上次同步基準快照
- * @returns {Object} 合併後物件 { items, tags, searchEngines }
+ * @returns {Object} 合併後物件 { items, tags, searchEngines, identifierRules }
  */
 export function threeWayMergeUnifiedData(localData, cloudData, baseData) {
   if (!baseData) {
     return twoWayMergeUnifiedData(localData, cloudData);
   }
 
-  const localItems = Array.isArray(localData?.items) ? localData.items : [];
-  const cloudItems = Array.isArray(cloudData?.items) ? cloudData.items : [];
-  const baseItems = Array.isArray(baseData?.items) ? baseData.items : [];
-
-  // --- 1. Items 3-Way Merge ---
-  const localItemMap = new Map();
-  for (const item of localItems) {
-    if (item && (item.id || item.url)) {
-      localItemMap.set(item.id || item.url, item);
-    }
-  }
-
-  const cloudItemMap = new Map();
-  for (const item of cloudItems) {
-    if (item && (item.id || item.url)) {
-      cloudItemMap.set(item.id || item.url, item);
-    }
-  }
-
-  const baseItemMap = new Map();
-  for (const item of baseItems) {
-    if (item && (item.id || item.url)) {
-      baseItemMap.set(item.id || item.url, item);
-    }
-  }
-
-  const allItemKeys = new Set([
-    ...localItemMap.keys(),
-    ...cloudItemMap.keys(),
-    ...baseItemMap.keys()
-  ]);
-
-  const mergedItems = [];
-
-  for (const key of allItemKeys) {
-    const localItem = localItemMap.get(key);
-    const cloudItem = cloudItemMap.get(key);
-    const baseItem = baseItemMap.get(key);
-
-    const inLocal = !!localItem;
-    const inCloud = !!cloudItem;
-    const inBase = !!baseItem;
-
-    if (inLocal && inCloud && inBase) {
-      const localMod = isItemModified(localItem, baseItem);
-      const cloudMod = isItemModified(cloudItem, baseItem);
-
-      if (!localMod && !cloudMod) {
-        mergedItems.push({ ...localItem });
-      } else if (localMod && !cloudMod) {
-        mergedItems.push({ ...localItem });
-      } else if (!localMod && cloudMod) {
-        mergedItems.push({ ...cloudItem });
-      } else {
-        const localTime = Number(localItem.updatedAt || localItem.addDate || 0);
-        const cloudTime = Number(cloudItem.updatedAt || cloudItem.addDate || 0);
-        if (localTime >= cloudTime) {
-          mergedItems.push({ ...cloudItem, ...localItem });
-        } else {
-          mergedItems.push({ ...localItem, ...cloudItem });
-        }
-      }
-    } else if (!inLocal && inCloud && inBase) {
-      // 在 Base 與 Cloud，但 Local 不存在
-      const cloudMod = isItemModified(cloudItem, baseItem);
-      if (cloudMod) {
-        // 雲端在上次同步後有進一步更新 -> 衝突時以編輯為優先
-        mergedItems.push({ ...cloudItem });
-      } else {
-        // 雲端未更動，本機刪除 -> 確認刪除！
-      }
-    } else if (inLocal && !inCloud && inBase) {
-      // 在 Base 與 Local，但 Cloud 不存在 (其他裝置刪除)
-      const localMod = isItemModified(localItem, baseItem);
-      if (localMod) {
-        // 本機在上次同步後有進一步更新 -> 衝突時以本機編輯為優先
-        mergedItems.push({ ...localItem });
-      } else {
-        // 本機未更動，雲端已刪除 -> 確認刪除！
-      }
-    } else if (!inLocal && !inCloud && inBase) {
-      // 雙方皆已刪除
-    } else if (inLocal && !inCloud && !inBase) {
-      // 本機新增項目
-      mergedItems.push({ ...localItem });
-    } else if (!inLocal && inCloud && !inBase) {
-      // 雲端新增項目
-      mergedItems.push({ ...cloudItem });
-    } else if (inLocal && inCloud && !inBase) {
-      // 雙方各自新增同一 ID/URL 項目 -> 比較時間戳
-      const localTime = Number(localItem.updatedAt || localItem.addDate || 0);
-      const cloudTime = Number(cloudItem.updatedAt || cloudItem.addDate || 0);
-      if (localTime >= cloudTime) {
-        mergedItems.push({ ...cloudItem, ...localItem });
-      } else {
-        mergedItems.push({ ...localItem, ...cloudItem });
-      }
-    }
-  }
-
-  // --- 2. Tags 3-Way Merge ---
+  // --- Tags 3-Way Merge ---
   const localTags = Array.isArray(localData?.tags) ? localData.tags : [];
   const cloudTags = Array.isArray(cloudData?.tags) ? cloudData.tags : [];
   const baseTags = Array.isArray(baseData?.tags) ? baseData.tags : [];
@@ -375,210 +330,43 @@ export function threeWayMergeUnifiedData(localData, cloudData, baseData) {
     const inCloud = cloudTagSet.has(tag);
     const inBase = baseTagSet.has(tag);
 
-    if (inLocal && inCloud && inBase) {
-      finalTagSet.add(tag);
-    } else if (!inLocal && inCloud && inBase) {
-      // 本機刪除標籤 -> 不保留
-    } else if (inLocal && !inCloud && inBase) {
-      // 雲端刪除標籤 -> 不保留
-    } else if (inLocal && !inBase) {
-      // 本機新增標籤 -> 保留
-      finalTagSet.add(tag);
-    } else if (inCloud && !inBase) {
-      // 雲端新增標籤 -> 保留
+    if ((inLocal && inCloud && inBase) || (inLocal && !inBase) || (inCloud && !inBase)) {
       finalTagSet.add(tag);
     }
   }
 
   // 保持本機順序，並將雲端新增的標籤追加至末尾
   const mergedTags = [];
+  const addedTags = new Set();
   for (const tag of localTags) {
-    if (finalTagSet.has(tag) && !mergedTags.includes(tag)) {
+    if (finalTagSet.has(tag) && !addedTags.has(tag)) {
       mergedTags.push(tag);
+      addedTags.add(tag);
     }
   }
   for (const tag of cloudTags) {
-    if (finalTagSet.has(tag) && !mergedTags.includes(tag)) {
+    if (finalTagSet.has(tag) && !addedTags.has(tag)) {
       mergedTags.push(tag);
-    }
-  }
-
-  // --- 3. Search Engines 3-Way Merge ---
-  const localEngines = Array.isArray(localData?.searchEngines) ? localData.searchEngines : [];
-  const cloudEngines = Array.isArray(cloudData?.searchEngines) ? cloudData.searchEngines : [];
-  const baseEngines = Array.isArray(baseData?.searchEngines) ? baseData.searchEngines : [];
-
-  const localEngMap = new Map();
-  for (const eng of localEngines) {
-    if (eng && (eng.id || eng.urlTemplate)) {
-      localEngMap.set(eng.id || eng.urlTemplate, eng);
-    }
-  }
-
-  const cloudEngMap = new Map();
-  for (const eng of cloudEngines) {
-    if (eng && (eng.id || eng.urlTemplate)) {
-      cloudEngMap.set(eng.id || eng.urlTemplate, eng);
-    }
-  }
-
-  const baseEngMap = new Map();
-  for (const eng of baseEngines) {
-    if (eng && (eng.id || eng.urlTemplate)) {
-      baseEngMap.set(eng.id || eng.urlTemplate, eng);
-    }
-  }
-
-  const allEngKeys = new Set([
-    ...localEngMap.keys(),
-    ...cloudEngMap.keys(),
-    ...baseEngMap.keys()
-  ]);
-
-  const mergedEngines = [];
-
-  for (const key of allEngKeys) {
-    const localEng = localEngMap.get(key);
-    const cloudEng = cloudEngMap.get(key);
-    const baseEng = baseEngMap.get(key);
-
-    const inLocal = !!localEng;
-    const inCloud = !!cloudEng;
-    const inBase = !!baseEng;
-
-    if (inLocal && inCloud && inBase) {
-      const localMod = isEngineModified(localEng, baseEng);
-      const cloudMod = isEngineModified(cloudEng, baseEng);
-
-      if (!localMod && !cloudMod) {
-        mergedEngines.push({ ...localEng });
-      } else if (localMod && !cloudMod) {
-        mergedEngines.push({ ...localEng });
-      } else if (!localMod && cloudMod) {
-        mergedEngines.push({ ...cloudEng });
-      } else {
-        const localTime = Number(localEng.updatedAt || 0);
-        const cloudTime = Number(cloudEng.updatedAt || 0);
-        if (localTime >= cloudTime) {
-          mergedEngines.push({ ...cloudEng, ...localEng });
-        } else {
-          mergedEngines.push({ ...localEng, ...cloudEng });
-        }
-      }
-    } else if (!inLocal && inCloud && inBase) {
-      const cloudMod = isEngineModified(cloudEng, baseEng);
-      if (cloudMod) {
-        mergedEngines.push({ ...cloudEng });
-      }
-    } else if (inLocal && !inCloud && inBase) {
-      const localMod = isEngineModified(localEng, baseEng);
-      if (localMod) {
-        mergedEngines.push({ ...localEng });
-      }
-    } else if (!inLocal && !inCloud && inBase) {
-      // 雙方皆已刪除
-    } else if (inLocal && !inCloud && !inBase) {
-      mergedEngines.push({ ...localEng });
-    } else if (!inLocal && inCloud && !inBase) {
-      mergedEngines.push({ ...cloudEng });
-    } else if (inLocal && inCloud && !inBase) {
-      const localTime = Number(localEng.updatedAt || 0);
-      const cloudTime = Number(cloudEng.updatedAt || 0);
-      if (localTime >= cloudTime) {
-        mergedEngines.push({ ...cloudEng, ...localEng });
-      } else {
-        mergedEngines.push({ ...localEng, ...cloudEng });
-      }
-    }
-  }
-
-  // --- 4. Identifier Rules 3-Way Merge ---
-  const localRules = Array.isArray(localData?.identifierRules) ? localData.identifierRules : [];
-  const cloudRules = Array.isArray(cloudData?.identifierRules) ? cloudData.identifierRules : [];
-  const baseRules = Array.isArray(baseData?.identifierRules) ? baseData.identifierRules : [];
-
-  const localRuleMap = new Map();
-  for (const r of localRules) {
-    if (r && r.id) localRuleMap.set(r.id, r);
-  }
-  const cloudRuleMap = new Map();
-  for (const r of cloudRules) {
-    if (r && r.id) cloudRuleMap.set(r.id, r);
-  }
-  const baseRuleMap = new Map();
-  for (const r of baseRules) {
-    if (r && r.id) baseRuleMap.set(r.id, r);
-  }
-
-  const allRuleKeys = new Set([
-    ...localRuleMap.keys(),
-    ...cloudRuleMap.keys(),
-    ...baseRuleMap.keys()
-  ]);
-
-  const mergedRules = [];
-
-  for (const key of allRuleKeys) {
-    const localRule = localRuleMap.get(key);
-    const cloudRule = cloudRuleMap.get(key);
-    const baseRule = baseRuleMap.get(key);
-
-    const inLocal = !!localRule;
-    const inCloud = !!cloudRule;
-    const inBase = !!baseRule;
-
-    if (inLocal && inCloud && inBase) {
-      const localMod = isRuleModified(localRule, baseRule);
-      const cloudMod = isRuleModified(cloudRule, baseRule);
-
-      if (!localMod && !cloudMod) {
-        mergedRules.push({ ...localRule });
-      } else if (localMod && !cloudMod) {
-        mergedRules.push({ ...localRule });
-      } else if (!localMod && cloudMod) {
-        mergedRules.push({ ...cloudRule });
-      } else {
-        const localTime = Number(localRule.updatedAt || 0);
-        const cloudTime = Number(cloudRule.updatedAt || 0);
-        if (localTime >= cloudTime) {
-          mergedRules.push({ ...cloudRule, ...localRule });
-        } else {
-          mergedRules.push({ ...localRule, ...cloudRule });
-        }
-      }
-    } else if (!inLocal && inCloud && inBase) {
-      const cloudMod = isRuleModified(cloudRule, baseRule);
-      if (cloudMod) {
-        mergedRules.push({ ...cloudRule });
-      }
-    } else if (inLocal && !inCloud && inBase) {
-      const localMod = isRuleModified(localRule, baseRule);
-      if (localMod) {
-        mergedRules.push({ ...localRule });
-      }
-    } else if (!inLocal && !inCloud && inBase) {
-      // Both deleted
-    } else if (inLocal && !inCloud && !inBase) {
-      mergedRules.push({ ...localRule });
-    } else if (!inLocal && inCloud && !inBase) {
-      mergedRules.push({ ...cloudRule });
-    } else if (inLocal && inCloud && !inBase) {
-      const localTime = Number(localRule.updatedAt || 0);
-      const cloudTime = Number(cloudRule.updatedAt || 0);
-      if (localTime >= cloudTime) {
-        mergedRules.push({ ...cloudRule, ...localRule });
-      } else {
-        mergedRules.push({ ...localRule, ...cloudRule });
-      }
+      addedTags.add(tag);
     }
   }
 
   return {
     version: 1,
-    items: mergedItems,
+    items: threeWayMergeEntityList(localData?.items, cloudData?.items, baseData?.items, ITEM_ENTITY),
     tags: mergedTags,
-    searchEngines: mergedEngines,
-    identifierRules: mergedRules
+    searchEngines: threeWayMergeEntityList(
+      localData?.searchEngines,
+      cloudData?.searchEngines,
+      baseData?.searchEngines,
+      ENGINE_ENTITY
+    ),
+    identifierRules: threeWayMergeEntityList(
+      localData?.identifierRules,
+      cloudData?.identifierRules,
+      baseData?.identifierRules,
+      RULE_ENTITY
+    )
   };
 }
 
@@ -627,6 +415,8 @@ export class SyncCoordinator {
     this.status = SYNC_STATUS.IDLE;
     this.lastSyncTime = null;
     this.baseData = null;
+    this._baseDataLoaded = false;
+    this._hasBaseSnapshot = false;
     this.isDirty = false;
     this.isApplyingRemoteSync = false;
     this._syncPromise = null;
@@ -643,6 +433,15 @@ export class SyncCoordinator {
         }
         if (changes.last_sync_base !== undefined) {
           this.baseData = changes.last_sync_base.newValue || null;
+          this._baseDataLoaded = true;
+          this._hasBaseSnapshot = Boolean(this.baseData);
+        }
+        if (changes.has_sync_base !== undefined) {
+          this._hasBaseSnapshot = !!changes.has_sync_base.newValue;
+          if (!this._hasBaseSnapshot) {
+            this.baseData = null;
+            this._baseDataLoaded = true;
+          }
         }
         if (changes.sync_dirty !== undefined) {
           this.isDirty = !!changes.sync_dirty.newValue;
@@ -683,17 +482,32 @@ export class SyncCoordinator {
 
   async init() {
     if (this.storage) {
-      const data = await this.storage.get(['last_sync_time', 'last_sync_base', 'sync_dirty']);
+      const data = await this.storage.get(['last_sync_time', 'sync_dirty', 'has_sync_base']);
       if (data.last_sync_time) {
         this.lastSyncTime = data.last_sync_time;
-      }
-      if (data.last_sync_base) {
-        this.baseData = data.last_sync_base;
       }
       if (data.sync_dirty !== undefined) {
         this.isDirty = !!data.sync_dirty;
       }
+      if (data.has_sync_base !== undefined) {
+        this._hasBaseSnapshot = !!data.has_sync_base;
+      } else if (data.last_sync_time) {
+        this._hasBaseSnapshot = true;
+      }
     }
+  }
+
+  async _ensureBaseSnapshotLoaded({ forceReload = false } = {}) {
+    if (!this.storage) {
+      return this.baseData;
+    }
+    if (forceReload || !this._baseDataLoaded || !this._unsubscribeStorage) {
+      const storedState = await this.storage.get(['last_sync_base']);
+      this.baseData = (storedState && storedState.last_sync_base) || null;
+      this._baseDataLoaded = true;
+      this._hasBaseSnapshot = Boolean(this.baseData);
+    }
+    return this.baseData;
   }
 
   /**
@@ -747,6 +561,7 @@ export class SyncCoordinator {
    */
   async hasUnsyncedChanges() {
     if (this.isDirty) return true;
+    await this._ensureBaseSnapshotLoaded();
     const localData = await createUnifiedBackup(
       this.collectionStore,
       this.searchEngineStore,
@@ -809,14 +624,28 @@ export class SyncCoordinator {
       return { success: false, skipped: true, reason: 'not_connected' };
     }
 
-    const shouldSync =
-      hadPendingTimer ||
-      this.isDirty ||
-      !!options.force ||
-      (await this.hasUnsyncedChanges());
+    if (!hadPendingTimer && !this.isDirty && !options.force) {
+      if (this.storage) {
+        const meta = await this.storage.get(['sync_dirty', 'has_sync_base', 'last_sync_time']);
+        if (meta.sync_dirty !== undefined) {
+          this.isDirty = !!meta.sync_dirty;
+        }
+        const hasBase =
+          Boolean(this.baseData) ||
+          this._hasBaseSnapshot ||
+          meta.has_sync_base === true ||
+          (meta.has_sync_base === undefined && Boolean(meta.last_sync_time));
+        if (hasBase) {
+          this._hasBaseSnapshot = true;
+        }
+        if (!this.isDirty && hasBase) {
+          return { success: true, skipped: true, reason: 'already_in_sync' };
+        }
+      }
 
-    if (!shouldSync) {
-      return { success: true, skipped: true, reason: 'already_in_sync' };
+      if (!this.isDirty && !(await this.hasUnsyncedChanges())) {
+        return { success: true, skipped: true, reason: 'already_in_sync' };
+      }
     }
 
     return await this.sync(options);
@@ -848,26 +677,35 @@ export class SyncCoordinator {
   }
 
   getBaseData() {
-    return this.baseData ? JSON.parse(JSON.stringify(this.baseData)) : null;
+    return cloneUnifiedBackup(this.baseData);
   }
 
   async resetBase() {
     this.baseData = null;
+    this._baseDataLoaded = true;
+    this._hasBaseSnapshot = false;
     if (this.storage) {
-      await this.storage.set({ last_sync_base: null });
+      await this.storage.set({ last_sync_base: null, has_sync_base: false });
     }
   }
 
-  async _saveSyncState(time, baseData) {
+  async _saveSyncState(time, baseData, { writeBase = true } = {}) {
+    const hasBase = Boolean(baseData);
     this.lastSyncTime = time;
-    this.baseData = baseData ? JSON.parse(JSON.stringify(baseData)) : null;
+    this.baseData = baseData || null;
+    this._baseDataLoaded = true;
+    this._hasBaseSnapshot = hasBase;
     this.isDirty = false;
     if (this.storage) {
-      await this.storage.set({
+      const payload = {
         last_sync_time: time,
-        last_sync_base: this.baseData,
-        sync_dirty: false
-      });
+        sync_dirty: false,
+        has_sync_base: hasBase
+      };
+      if (writeBase) {
+        payload.last_sync_base = this.baseData;
+      }
+      await this.storage.set(payload);
     }
   }
 
@@ -924,13 +762,6 @@ export class SyncCoordinator {
     this._setStatus(SYNC_STATUS.SYNCING, 'Checking cloud files...');
 
     try {
-      if (this.storage) {
-        const storedState = await this.storage.get(['last_sync_base']);
-        if (storedState && storedState.last_sync_base) {
-          this.baseData = storedState.last_sync_base;
-        }
-      }
-
       // 1. 檢查雲端是否有舊有備份檔案
       const cloudFile = await this.cloudAdapter.findFile();
 
@@ -961,9 +792,12 @@ export class SyncCoordinator {
         };
       }
 
-      // 2. 雲端有檔案：下載內容
+      // 2. 雲端有檔案：下載內容並按需載入 Base Snapshot
       this._setStatus(SYNC_STATUS.SYNCING, 'Downloading cloud data...');
-      const cloudData = await this.cloudAdapter.downloadJson(cloudFile.id);
+      const [cloudData] = await Promise.all([
+        this.cloudAdapter.downloadJson(cloudFile.id),
+        this._ensureBaseSnapshotLoaded()
+      ]);
 
       const validation = validateBackupPayload(cloudData);
       if (!validation.valid) {
@@ -980,40 +814,51 @@ export class SyncCoordinator {
       // 4. 智慧三向合併 (Smart 3-Way Merge)
       const mergedData = mergeUnifiedData(localData, cloudData, this.baseData);
 
-      // 5. 更新本地 Store (標記 isApplyingRemoteSync 與 sync_in_progress 防止觸發循環自動同步)
-      this.isApplyingRemoteSync = true;
-      if (this.storage) {
-        await this.storage.set({ sync_in_progress: true });
-      }
-      try {
-        await restoreUnifiedBackup(mergedData, {
-          collectionStore: this.collectionStore,
-          searchEngineStore: this.searchEngineStore,
-          identifierRuleStore: this.identifierRuleStore
-        });
-      } finally {
-        this.isApplyingRemoteSync = false;
+      const localChanged = !isUnifiedDataEqual(mergedData, localData);
+      const cloudChanged = !isUnifiedDataEqual(mergedData, cloudData);
+      const baseChanged = !this.baseData || !isUnifiedDataEqual(mergedData, this.baseData);
+
+      // 5. 僅在本機資料有變更時更新本地 Store (標記 isApplyingRemoteSync 與 sync_in_progress 防止觸發循環自動同步)
+      if (localChanged) {
+        this.isApplyingRemoteSync = true;
         if (this.storage) {
-          await this.storage.set({ sync_in_progress: false });
+          await this.storage.set({ sync_in_progress: true });
+        }
+        try {
+          await restoreUnifiedBackup(mergedData, {
+            collectionStore: this.collectionStore,
+            searchEngineStore: this.searchEngineStore,
+            identifierRuleStore: this.identifierRuleStore
+          });
+        } finally {
+          this.isApplyingRemoteSync = false;
+          if (this.storage) {
+            await this.storage.set({ sync_in_progress: false });
+          }
         }
       }
 
-      // 6. 將合併後的最終版本上傳至雲端，並更新基準快照
-      this._setStatus(SYNC_STATUS.SYNCING, 'Updating cloud data with merged result...');
-      const uploadResult = await this.cloudAdapter.uploadJson(mergedData);
+      // 6. 僅在雲端資料有變更時上傳合併結果，並按需更新基準快照
+      let modifiedTime = cloudFile.modifiedTime;
+      if (cloudChanged) {
+        this._setStatus(SYNC_STATUS.SYNCING, 'Updating cloud data with merged result...');
+        const uploadResult = await this.cloudAdapter.uploadJson(mergedData);
+        modifiedTime = uploadResult.modifiedTime;
+      }
 
       const now = Date.now();
-      await this._saveSyncState(now, mergedData);
+      await this._saveSyncState(now, mergedData, { writeBase: baseChanged });
 
       this._setStatus(SYNC_STATUS.SUCCESS, 'Sync complete');
       return {
         success: true,
-        action: 'merged_sync',
+        action: (!localChanged && !cloudChanged) ? 'already_in_sync' : 'merged_sync',
         stats: {
           itemsCount: mergedData.items.length,
           tagsCount: mergedData.tags.length,
           searchEnginesCount: mergedData.searchEngines.length,
-          modifiedTime: uploadResult.modifiedTime
+          identifierRulesCount: mergedData.identifierRules ? mergedData.identifierRules.length : 0,
+          modifiedTime
         }
       };
     } catch (err) {

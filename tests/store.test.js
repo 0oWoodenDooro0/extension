@@ -1,6 +1,23 @@
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { CollectionStore, MemoryStorageAdapter, UNTAGGED_TAG } from '../sidebar/store.js';
+import {
+  MemoryStorageAdapter as CanonicalMemoryStorageAdapter,
+  ChromeStorageAdapter as CanonicalChromeStorageAdapter
+} from '../storageAdapter.js';
+import {
+  CollectionStore,
+  MemoryStorageAdapter,
+  ChromeStorageAdapter,
+  UNTAGGED_TAG
+} from '../sidebar/store.js';
+import {
+  MemoryStorageAdapter as SearchMemoryStorageAdapter,
+  ChromeStorageAdapter as SearchChromeStorageAdapter
+} from '../searchEngineStore.js';
+import {
+  MemoryStorageAdapter as RuleMemoryStorageAdapter,
+  ChromeStorageAdapter as RuleChromeStorageAdapter
+} from '../identifierRuleStore.js';
 
 describe('CollectionStore (Collection Items, Tags & Actors)', () => {
   let adapter;
@@ -688,6 +705,76 @@ describe('CollectionStore (Collection Items, Tags & Actors)', () => {
         type: 'sync',
         source: 'external'
       });
+    });
+  });
+
+  describe('Canonical Storage Adapter Seam & Scoped Persistence', () => {
+    it('shares one canonical Storage Adapter implementation across all stores', () => {
+      assert.strictEqual(MemoryStorageAdapter, CanonicalMemoryStorageAdapter);
+      assert.strictEqual(ChromeStorageAdapter, CanonicalChromeStorageAdapter);
+      assert.strictEqual(SearchMemoryStorageAdapter, CanonicalMemoryStorageAdapter);
+      assert.strictEqual(SearchChromeStorageAdapter, CanonicalChromeStorageAdapter);
+      assert.strictEqual(RuleMemoryStorageAdapter, CanonicalMemoryStorageAdapter);
+      assert.strictEqual(RuleChromeStorageAdapter, CanonicalChromeStorageAdapter);
+    });
+
+    it('persists only tags for Tag-only mutations and only items for Collection Item mutations', async () => {
+      const adapter = new MemoryStorageAdapter({
+        items: [
+          { id: 'item-1', title: 'Alpha', url: 'https://alpha.example', tags: ['Used'], actors: [] }
+        ],
+        tags: ['Used', 'Unused']
+      });
+      const writeLog = [];
+      const origSet = adapter.set.bind(adapter);
+      adapter.set = async (payload) => {
+        writeLog.push(Object.keys(payload).sort());
+        return origSet(payload);
+      };
+
+      const changedKeys = [];
+      adapter.onChanged((changes) => {
+        changedKeys.push(Object.keys(changes).sort());
+      });
+
+      const store = new CollectionStore(adapter);
+      await store.load();
+
+      await store.addTag('NewTag');
+      await store.reorderTags(0, 2);
+      await store.renameTag('Unused', 'StillUnused');
+      await store.deleteTag('StillUnused');
+      await store.saveItem({ title: 'Beta', url: 'https://beta.example', tags: [] });
+      await store.deleteItem('item-1');
+
+      assert.deepStrictEqual(writeLog, [
+        ['tags'],
+        ['tags'],
+        ['tags'],
+        ['tags'],
+        ['items'],
+        ['items']
+      ]);
+      assert.deepStrictEqual(changedKeys, [
+        ['tags'],
+        ['tags'],
+        ['tags'],
+        ['tags'],
+        ['items'],
+        ['items']
+      ]);
+
+      // Tag mutations that cascade to Collection Items persist both keys
+      writeLog.length = 0;
+      await store.saveItem({ id: 'item-2', title: 'Gamma', url: 'https://gamma.example', tags: ['Used'] });
+      writeLog.length = 0;
+      await store.renameTag('Used', 'RenamedUsed');
+      await store.deleteTag('RenamedUsed');
+
+      assert.deepStrictEqual(writeLog, [
+        ['items', 'tags'],
+        ['items', 'tags']
+      ]);
     });
   });
 });

@@ -55,10 +55,10 @@ export async function createUnifiedBackup(collectionStore, searchEngineStore, id
 
   return {
     version: 1,
-    items: JSON.parse(JSON.stringify(collectionData.items || [])),
-    tags: JSON.parse(JSON.stringify(collectionData.tags || [])),
-    searchEngines: JSON.parse(JSON.stringify(searchEngineData.searchEngines || [])),
-    identifierRules: JSON.parse(JSON.stringify(identifierRuleData.identifierRules || []))
+    items: Array.isArray(collectionData.items) ? collectionData.items : [],
+    tags: Array.isArray(collectionData.tags) ? collectionData.tags : [],
+    searchEngines: Array.isArray(searchEngineData.searchEngines) ? searchEngineData.searchEngines : [],
+    identifierRules: Array.isArray(identifierRuleData.identifierRules) ? identifierRuleData.identifierRules : []
   };
 }
 
@@ -72,16 +72,6 @@ export async function restoreUnifiedBackup(payload, { collectionStore, searchEng
   const validation = validateBackupPayload(payload);
   if (!validation.valid) {
     return { success: false, error: validation.error };
-  }
-
-  if (collectionStore && typeof collectionStore.load === 'function') {
-    await collectionStore.load();
-  }
-  if (searchEngineStore && typeof searchEngineStore.load === 'function') {
-    await searchEngineStore.load();
-  }
-  if (identifierRuleStore && typeof identifierRuleStore.load === 'function') {
-    await identifierRuleStore.load();
   }
 
   const collSuccess = await collectionStore.importData(payload);

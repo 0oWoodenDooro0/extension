@@ -7,6 +7,18 @@ export { MemoryStorageAdapter, ChromeStorageAdapter };
 
 export const UNTAGGED_TAG = '_UNTAGGED_';
 
+function cloneCollectionItem(item) {
+  if (!item || typeof item !== 'object') return item;
+  const copy = { ...item };
+  if (Array.isArray(item.tags)) {
+    copy.tags = [...item.tags];
+  }
+  if (Array.isArray(item.actors)) {
+    copy.actors = [...item.actors];
+  }
+  return copy;
+}
+
 let idCounter = 0;
 function generateUniqueId() {
   idCounter = (idCounter + 1) % 100000;
@@ -214,15 +226,21 @@ export class CollectionStore {
   }
 
   /**
-   * 持久化資料到適配器
+   * 持久化資料到適配器 (支援依異動範圍寫入，避免純標籤操作重寫所有 Collection Items)
    */
-  async persist() {
+  async persist({ items = true, tags = true } = {}) {
+    const payload = {};
+    if (items) {
+      payload.items = this.items;
+    }
+    if (tags) {
+      payload.tags = this.tags;
+    }
+    if (!items && !tags) return;
+
     this.isPersisting = true;
     try {
-      await this.adapter.set({
-        items: this.items,
-        tags: this.tags
-      });
+      await this.adapter.set(payload);
     } finally {
       this.isPersisting = false;
     }
@@ -601,7 +619,7 @@ export class CollectionStore {
       }
     }
 
-    await this.persist();
+    await this.persist({ items: true, tags: false });
     this.notify({ type: 'itemSaved', item: targetItem });
     return targetItem;
   }
@@ -634,7 +652,7 @@ export class CollectionStore {
       this._actorsVersion++;
     }
 
-    await this.persist();
+    await this.persist({ items: true, tags: false });
     this.notify({ type: 'itemDeleted', item: targetItem });
     return true;
   }
@@ -651,7 +669,7 @@ export class CollectionStore {
     }
     this.tags.push(cleanName);
     this._tagsVersion++;
-    await this.persist();
+    await this.persist({ items: false, tags: true });
     this.notify({ type: 'tagAdded', tag: cleanName });
     return true;
   }
@@ -676,7 +694,8 @@ export class CollectionStore {
     // 2. 串聯更新所有包含此標籤的項目
     const now = Date.now();
     const affected = this._tagIndex.get(cleanOld);
-    if (affected && affected.size > 0) {
+    const itemsAffected = Boolean(affected && affected.size > 0);
+    if (itemsAffected) {
       this._tagIndex.delete(cleanOld);
       let targetBucket = this._tagIndex.get(cleanNew);
       if (!targetBucket) {
@@ -691,7 +710,7 @@ export class CollectionStore {
       this._itemsVersion++;
     }
 
-    await this.persist();
+    await this.persist({ items: itemsAffected, tags: true });
     this.notify({ type: 'tagRenamed', oldTag: cleanOld, newTag: cleanNew });
     return true;
   }
@@ -710,7 +729,8 @@ export class CollectionStore {
     // 2. 串聯從所有包含此標籤的項目中移除
     const now = Date.now();
     const affected = this._tagIndex.get(cleanName);
-    if (affected && affected.size > 0) {
+    const itemsAffected = Boolean(affected && affected.size > 0);
+    if (itemsAffected) {
       this._tagIndex.delete(cleanName);
       for (const item of affected) {
         item.tags = item.tags.filter(t => t !== cleanName);
@@ -722,7 +742,7 @@ export class CollectionStore {
       this._itemsVersion++;
     }
 
-    await this.persist();
+    await this.persist({ items: itemsAffected, tags: true });
     this.notify({ type: 'tagDeleted', tag: cleanName });
     return true;
   }
@@ -745,7 +765,7 @@ export class CollectionStore {
     this.tags.splice(toIndex, 0, movedTag);
     this._tagsVersion++;
 
-    await this.persist();
+    await this.persist({ items: false, tags: true });
     this.notify({ type: 'tagsReordered' });
     return true;
   }
@@ -754,8 +774,8 @@ export class CollectionStore {
 
   exportData() {
     return {
-      items: JSON.parse(JSON.stringify(this.items)),
-      tags: JSON.parse(JSON.stringify(this.tags))
+      items: this.items.map(cloneCollectionItem),
+      tags: [...this.tags]
     };
   }
 
@@ -769,8 +789,8 @@ export class CollectionStore {
       return false;
     }
 
-    this.items = data.items;
-    this.tags = data.tags;
+    this.items = data.items.map(cloneCollectionItem);
+    this.tags = [...data.tags];
     this._rebuildIndexes();
     this._itemsVersion++;
     this._tagsVersion++;

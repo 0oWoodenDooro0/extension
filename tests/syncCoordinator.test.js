@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   GoogleDriveAdapter,
@@ -8,13 +11,19 @@ import {
 } from '../sidebar/googleDriveAdapter.js';
 import {
   SyncCoordinator,
+  isUnifiedDataEqual,
   mergeUnifiedData,
   threeWayMergeUnifiedData,
   SYNC_STATUS
 } from '../sidebar/syncCoordinator.js';
 import { CollectionStore, MemoryStorageAdapter as CollectionMemoryAdapter } from '../sidebar/store.js';
 import { SearchEngineStore, MemoryStorageAdapter as SearchMemoryAdapter } from '../searchEngineStore.js';
+import { IdentifierRuleStore } from '../identifierRuleStore.js';
 import { initializeBackgroundSync } from '../background.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const sidebarJsContent = fs.readFileSync(path.resolve(__dirname, '../sidebar/sidebar.js'), 'utf8');
 
 describe('Cloud Synchronization, 3-Way Merge & GoogleDriveAdapter', () => {
   describe('Unified Backup Merge Algorithms (ADR-0002)', () => {
@@ -460,6 +469,222 @@ describe('Cloud Synchronization, 3-Way Merge & GoogleDriveAdapter', () => {
       const secondFlush = await bgCoordinator.flushPendingSync();
       assert.equal(secondFlush.skipped, true);
       assert.equal(secondFlush.reason, 'already_in_sync');
+    });
+
+    it('loads Base Snapshot lazily on sync (never in init) and fast-paths clean flushPendingSync via sync_dirty', async () => {
+      const gdrive = new MemoryGoogleDriveAdapter();
+      gdrive.setMockAuth({ token: 'mock-token', email: 'user@gmail.com' });
+
+      const baseSnapshot = {
+        version: 1,
+        items: [{ id: 'item-1', title: 'Item 1', url: 'https://1.example', tags: ['T1'], actors: ['A1'], updatedAt: 1000 }],
+        tags: ['T1'],
+        searchEngines: [{ id: 'eng-1', title: 'Eng 1', urlTemplate: 'https://e.example?q={query}', shortcut: 'e1', updatedAt: 1000 }],
+        identifierRules: [{ id: 'rule-1', name: 'Rule 1', urlPattern: '1.example', extractionRegex: '(\\d+)', replacementTemplate: 'ID-$1', enabled: true, updatedAt: 1000 }]
+      };
+      await gdrive.uploadJson(baseSnapshot);
+
+      const storage = new CollectionMemoryAdapter({
+        items: baseSnapshot.items,
+        tags: baseSnapshot.tags,
+        searchEngines: baseSnapshot.searchEngines,
+        identifierRules: baseSnapshot.identifierRules,
+        last_sync_base: baseSnapshot,
+        last_sync_time: 1000,
+        has_sync_base: true,
+        sync_dirty: false,
+        gdrive_auto_connect: true
+      });
+
+      const readKeysLog = [];
+      const origGet = storage.get.bind(storage);
+      storage.get = async (keys) => {
+        readKeysLog.push(Array.isArray(keys) ? [...keys] : [keys]);
+        return origGet(keys);
+      };
+
+      const collStore = new CollectionStore(storage);
+      const seStore = new SearchEngineStore(storage);
+      const ruleStore = new IdentifierRuleStore(storage);
+      const coordinator = new SyncCoordinator({
+        cloudAdapter: gdrive,
+        collectionStore: collStore,
+        searchEngineStore: seStore,
+        identifierRuleStore: ruleStore,
+        storage
+      });
+
+      // 1. init() must NOT read last_sync_base
+      await coordinator.init();
+      assert.equal(
+        readKeysLog.some((keys) => keys.includes('last_sync_base')),
+        false,
+        'init() must not eagerly read last_sync_base'
+      );
+
+      // 2. Clean flushPendingSync() fast-paths without reading items or last_sync_base
+      readKeysLog.length = 0;
+      const cleanFlush = await coordinator.flushPendingSync();
+      assert.equal(cleanFlush.skipped, true);
+      assert.equal(cleanFlush.reason, 'already_in_sync');
+      assert.equal(
+        readKeysLog.some((keys) => keys.includes('items') || keys.includes('last_sync_base')),
+        false,
+        'clean flushPendingSync() must not read items or last_sync_base'
+      );
+    });
+
+    it('short-circuits restoreUnifiedBackup, cloud upload, and Base Snapshot rewrite on no-op sync, and only runs changed sides on one-sided sync', async () => {
+      const gdrive = new MemoryGoogleDriveAdapter();
+      gdrive.setMockAuth({ token: 'mock-token' });
+
+      const initialSnapshot = {
+        version: 1,
+        items: [{ id: 'item-1', title: 'Stable', url: 'https://stable.example', tags: ['Tag1'], actors: ['Actor1'], updatedAt: 1000 }],
+        tags: ['Tag1'],
+        searchEngines: [{ id: 'eng-1', title: 'Eng', urlTemplate: 'https://e.example?q={query}', shortcut: 'Alt+E', updatedAt: 1000 }],
+        identifierRules: [{ id: 'rule-1', name: 'Rule', urlPattern: 'stable.example', extractionRegex: '(\\d+)', replacementTemplate: 'S-$1', enabled: true, updatedAt: 1000 }]
+      };
+      await gdrive.uploadJson(initialSnapshot);
+
+      const storage = new CollectionMemoryAdapter({
+        items: initialSnapshot.items,
+        tags: initialSnapshot.tags,
+        searchEngines: initialSnapshot.searchEngines,
+        identifierRules: initialSnapshot.identifierRules,
+        last_sync_base: initialSnapshot,
+        last_sync_time: 1000,
+        has_sync_base: true,
+        sync_dirty: false
+      });
+
+      const collStore = new CollectionStore(storage);
+      const seStore = new SearchEngineStore(storage);
+      const ruleStore = new IdentifierRuleStore(storage);
+      const coordinator = new SyncCoordinator({
+        cloudAdapter: gdrive,
+        collectionStore: collStore,
+        searchEngineStore: seStore,
+        identifierRuleStore: ruleStore,
+        storage
+      });
+      await coordinator.init();
+
+      let uploadCalls = 0;
+      const origUpload = gdrive.uploadJson.bind(gdrive);
+      gdrive.uploadJson = async (...args) => {
+        uploadCalls++;
+        return origUpload(...args);
+      };
+
+      const writtenKeys = [];
+      const origSet = storage.set.bind(storage);
+      storage.set = async (obj) => {
+        writtenKeys.push(...Object.keys(obj));
+        return origSet(obj);
+      };
+
+      let storeNotifications = 0;
+      collStore.subscribe(() => { storeNotifications++; });
+
+      // 1. No-op sync: local === cloud === base -> 0 uploads, 0 store restores, 0 last_sync_base writes
+      const noopRes = await coordinator.sync();
+      assert.equal(noopRes.success, true);
+      assert.equal(uploadCalls, 0, 'No-op sync must not upload to cloud');
+      assert.equal(storeNotifications, 0, 'No-op sync must not restore/notify CollectionStore');
+      assert.equal(writtenKeys.includes('items'), false, 'No-op sync must not rewrite items');
+      assert.equal(writtenKeys.includes('last_sync_base'), false, 'No-op sync must not rewrite unchanged last_sync_base');
+
+      // 2. Cloud-only change -> restores local & updates Base Snapshot, but skips redundant cloud upload
+      writtenKeys.length = 0;
+      uploadCalls = 0;
+      await origUpload({
+        ...initialSnapshot,
+        items: [
+          ...initialSnapshot.items,
+          { id: 'item-2', title: 'Cloud Added', url: 'https://cloud.example', tags: ['Tag1'], actors: [], updatedAt: 2000 }
+        ]
+      });
+
+      const pullSideRes = await coordinator.sync();
+      assert.equal(pullSideRes.success, true);
+      assert.equal(collStore.getItems().length, 2);
+      assert.equal(uploadCalls, 0, 'Cloud-only change must not redundantly re-upload identical data to cloud');
+      assert.equal(writtenKeys.includes('items'), true);
+      assert.equal(writtenKeys.includes('last_sync_base'), true);
+
+      // 3. Local-only change -> uploads to cloud & updates Base Snapshot, but skips redundant local restore
+      writtenKeys.length = 0;
+      storeNotifications = 0;
+      uploadCalls = 0;
+      await collStore.saveItem({
+        id: 'item-3',
+        title: 'Local Added',
+        url: 'https://local.example',
+        tags: ['Tag1']
+      });
+      writtenKeys.length = 0;
+      storeNotifications = 0;
+
+      const pushSideRes = await coordinator.sync();
+      assert.equal(pushSideRes.success, true);
+      assert.equal(uploadCalls, 1, 'Local-only change must upload merged result to cloud');
+      assert.equal(storeNotifications, 0, 'Local-only change must not redundantly restore CollectionStore');
+      assert.equal(writtenKeys.includes('items'), false, 'Local-only change must not rewrite local items during sync');
+      assert.equal(writtenKeys.includes('last_sync_base'), true);
+    });
+
+    it('detects Search Engine shortcut, Identifier Rule replacementTemplate, and symmetric timestamp diffs in isUnifiedDataEqual and 3-way merge', () => {
+      const base = {
+        items: [{ id: 'i1', title: 'A', url: 'https://a.example', tags: ['X', 'Y'], actors: ['P1', 'P2'], updatedAt: 100 }],
+        tags: ['X', 'Y'],
+        searchEngines: [{ id: 'e1', title: 'E', urlTemplate: 'https://e?q={query}', shortcut: 'Alt+A', updatedAt: 100 }],
+        identifierRules: [{ id: 'r1', name: 'R', urlPattern: 'a.example', extractionRegex: '(\\d+)', replacementTemplate: '$1', enabled: true, updatedAt: 100 }]
+      };
+
+      const reorderedArrays = {
+        ...base,
+        items: [{ ...base.items[0], tags: ['Y', 'X'], actors: ['P2', 'P1'] }]
+      };
+      assert.equal(isUnifiedDataEqual(base, reorderedArrays), true);
+
+      const newerTimestamp = {
+        ...base,
+        items: [{ ...base.items[0], updatedAt: 200 }]
+      };
+      assert.equal(isUnifiedDataEqual(base, newerTimestamp), false, 'isUnifiedDataEqual must be symmetric for timestamps');
+      assert.equal(isUnifiedDataEqual(newerTimestamp, base), false);
+
+      const shortcutChanged = {
+        ...base,
+        searchEngines: [{ ...base.searchEngines[0], shortcut: 'Alt+B' }]
+      };
+      assert.equal(isUnifiedDataEqual(base, shortcutChanged), false);
+
+      const templateChanged = {
+        ...base,
+        identifierRules: [{ ...base.identifierRules[0], replacementTemplate: 'ID-$1' }]
+      };
+      assert.equal(isUnifiedDataEqual(base, templateChanged), false);
+
+      // Edit-beats-deletion for Identifier Rules using the consolidated 3-way merge
+      const merged = threeWayMergeUnifiedData(
+        { ...base, identifierRules: [] },
+        templateChanged,
+        base
+      );
+      assert.equal(merged.identifierRules.length, 1);
+      assert.equal(merged.identifierRules[0].replacementTemplate, 'ID-$1');
+    });
+
+    it('sidebar.js renders main library before awaiting syncCoordinator.init()', () => {
+      const displayIdx = sidebarJsContent.indexOf('coordinator.displayMainLibrary()');
+      const syncInitIdx = sidebarJsContent.indexOf('syncCoordinator.init()');
+      assert.ok(displayIdx !== -1 && syncInitIdx !== -1);
+      assert.ok(
+        displayIdx < syncInitIdx,
+        'sidebar.js must paint main library before awaiting syncCoordinator.init()'
+      );
     });
   });
 });
