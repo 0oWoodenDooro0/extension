@@ -532,6 +532,70 @@ describe('Cloud Synchronization, 3-Way Merge & GoogleDriveAdapter', () => {
         false,
         'clean flushPendingSync() must not read items or last_sync_base'
       );
+
+      // 3. Explicit has_sync_base: false in storage overrides stale in-memory base state (e.g. without onChanged)
+      const pollingStorageData = {
+        items: [{ id: 'item-local-only', title: 'Unsynced', url: 'https://unsynced.example', tags: [], actors: [], updatedAt: 2000 }],
+        tags: [],
+        searchEngines: [],
+        identifierRules: [],
+        last_sync_base: null,
+        last_sync_time: 1000,
+        has_sync_base: false,
+        sync_dirty: false
+      };
+      const pollingStorage = {
+        async get(keys) {
+          const list = Array.isArray(keys) ? keys : [keys];
+          const res = {};
+          for (const k of list) {
+            if (pollingStorageData[k] !== undefined) res[k] = pollingStorageData[k];
+          }
+          return res;
+        },
+        async set(obj) {
+          Object.assign(pollingStorageData, obj);
+        }
+      };
+      const pollingDrive = new MemoryGoogleDriveAdapter();
+      pollingDrive.setMockAuth({ token: 'mock-token' });
+      const pollingColl = new CollectionStore(new CollectionMemoryAdapter({ items: pollingStorageData.items, tags: [] }));
+      const pollingCoord = new SyncCoordinator({
+        cloudAdapter: pollingDrive,
+        collectionStore: pollingColl,
+        searchEngineStore: new SearchEngineStore(new SearchMemoryAdapter()),
+        storage: pollingStorage
+      });
+      // Seed stale in-memory base state as if base existed before another context called resetBase()
+      pollingCoord.baseData = baseSnapshot;
+      pollingCoord._hasBaseSnapshot = true;
+
+      const flushedAfterReset = await pollingCoord.flushPendingSync();
+      assert.equal(flushedAfterReset.success, true);
+      assert.equal(flushedAfterReset.skipped, undefined, 'flushPendingSync must sync when storage reports has_sync_base: false');
+      assert.equal(pollingStorageData.has_sync_base, true);
+
+      // 4. Legacy storage with last_sync_time set but last_sync_base: null and no has_sync_base must NOT skip sync
+      const legacyDrive = new MemoryGoogleDriveAdapter();
+      legacyDrive.setMockAuth({ token: 'mock-token' });
+      const legacyStorage = new CollectionMemoryAdapter({
+        items: [{ id: 'item-legacy', title: 'Legacy Unsynced', url: 'https://legacy.example', tags: [], actors: [], updatedAt: 3000 }],
+        tags: [],
+        last_sync_time: 1000,
+        last_sync_base: null,
+        sync_dirty: false,
+        gdrive_auto_connect: true
+      });
+      const legacyCoord = new SyncCoordinator({
+        cloudAdapter: legacyDrive,
+        collectionStore: new CollectionStore(legacyStorage),
+        searchEngineStore: new SearchEngineStore(legacyStorage),
+        storage: legacyStorage
+      });
+      await legacyCoord.init();
+      const legacyFlush = await legacyCoord.flushPendingSync();
+      assert.equal(legacyFlush.success, true);
+      assert.equal(legacyFlush.skipped, undefined, 'Legacy cleared-base storage must not falsely skip flushPendingSync');
     });
 
     it('short-circuits restoreUnifiedBackup, cloud upload, and Base Snapshot rewrite on no-op sync, and only runs changed sides on one-sided sync', async () => {

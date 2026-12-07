@@ -7,7 +7,7 @@ export { MemoryStorageAdapter, ChromeStorageAdapter };
 
 export const UNTAGGED_TAG = '_UNTAGGED_';
 
-function cloneCollectionItem(item) {
+export function cloneCollectionItem(item) {
   if (!item || typeof item !== 'object') return item;
   const copy = { ...item };
   if (Array.isArray(item.tags)) {

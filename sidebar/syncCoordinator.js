@@ -2,6 +2,7 @@
 // 封裝雙向與三向智慧合併 (Smart 3-Way Merge)、基準快照 (Base Snapshot)、防抖自動保存 (Debounced Auto-Sync)、關閉立即 Flush 與自動登入
 
 import { validateBackupPayload, createUnifiedBackup, restoreUnifiedBackup } from './backupCoordinator.js';
+import { cloneCollectionItem } from './store.js';
 
 export const SYNC_STATUS = {
   IDLE: 'idle',
@@ -235,14 +236,6 @@ function threeWayMergeEntityList(localList, cloudList, baseList, descriptor) {
   }
 
   return merged;
-}
-
-function cloneCollectionItem(item) {
-  if (!item || typeof item !== 'object') return item;
-  const copy = { ...item };
-  if (Array.isArray(item.tags)) copy.tags = [...item.tags];
-  if (Array.isArray(item.actors)) copy.actors = [...item.actors];
-  return copy;
 }
 
 function cloneUnifiedBackup(data) {
@@ -491,17 +484,15 @@ export class SyncCoordinator {
       }
       if (data.has_sync_base !== undefined) {
         this._hasBaseSnapshot = !!data.has_sync_base;
-      } else if (data.last_sync_time) {
-        this._hasBaseSnapshot = true;
       }
     }
   }
 
-  async _ensureBaseSnapshotLoaded({ forceReload = false } = {}) {
+  async _ensureBaseSnapshotLoaded() {
     if (!this.storage) {
       return this.baseData;
     }
-    if (forceReload || !this._baseDataLoaded || !this._unsubscribeStorage) {
+    if (!this._baseDataLoaded || !this._unsubscribeStorage) {
       const storedState = await this.storage.get(['last_sync_base']);
       this.baseData = (storedState && storedState.last_sync_base) || null;
       this._baseDataLoaded = true;
@@ -626,19 +617,20 @@ export class SyncCoordinator {
 
     if (!hadPendingTimer && !this.isDirty && !options.force) {
       if (this.storage) {
-        const meta = await this.storage.get(['sync_dirty', 'has_sync_base', 'last_sync_time']);
+        const meta = await this.storage.get(['sync_dirty', 'has_sync_base']);
         if (meta.sync_dirty !== undefined) {
           this.isDirty = !!meta.sync_dirty;
         }
-        const hasBase =
-          Boolean(this.baseData) ||
-          this._hasBaseSnapshot ||
-          meta.has_sync_base === true ||
-          (meta.has_sync_base === undefined && Boolean(meta.last_sync_time));
-        if (hasBase) {
-          this._hasBaseSnapshot = true;
+        let hasBase = Boolean(this.baseData) || this._hasBaseSnapshot;
+        if (meta.has_sync_base !== undefined) {
+          hasBase = !!meta.has_sync_base;
+          this._hasBaseSnapshot = hasBase;
+          if (!hasBase) {
+            this.baseData = null;
+            this._baseDataLoaded = true;
+          }
         }
-        if (!this.isDirty && hasBase) {
+        if (meta.sync_dirty === false && !this.isDirty && hasBase) {
           return { success: true, skipped: true, reason: 'already_in_sync' };
         }
       }
