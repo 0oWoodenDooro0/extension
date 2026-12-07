@@ -38,6 +38,14 @@ function isInlineHidden(el) {
   return false;
 }
 
+function isSkippedElement(el) {
+  return (
+    IGNORED_TAGS.has(el.tagName.toUpperCase()) ||
+    isBadgeElement(el) ||
+    isInlineHidden(el)
+  );
+}
+
 function isComputedElementVisible(el, visibilityCache) {
   if (!el || el.nodeType !== 1) return true;
   const cached = visibilityCache.get(el);
@@ -84,14 +92,8 @@ function isWithinRoot(node, boundaryRoot) {
 function hasIgnoredOrHiddenAncestor(node, stopRoot) {
   let current = node.parentElement || node.parentNode;
   while (current) {
-    if (current.nodeType === 1) {
-      if (
-        IGNORED_TAGS.has(current.tagName.toUpperCase()) ||
-        isBadgeElement(current) ||
-        isInlineHidden(current)
-      ) {
-        return true;
-      }
+    if (current.nodeType === 1 && isSkippedElement(current)) {
+      return true;
     }
     if (current === stopRoot) break;
     current = current.parentElement || current.parentNode;
@@ -263,11 +265,7 @@ export class IndicatorScanner {
       const walk = (node) => {
         if (!node) return;
         if (node.nodeType === 1) {
-          if (
-            IGNORED_TAGS.has(node.tagName.toUpperCase()) ||
-            isBadgeElement(node) ||
-            isInlineHidden(node)
-          ) {
+          if (isSkippedElement(node)) {
             return;
           }
           if (node.childNodes) {
