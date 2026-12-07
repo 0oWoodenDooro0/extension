@@ -1,4 +1,5 @@
-import { collectionStore, ChromeStorageAdapter } from './store.js';
+import { ChromeStorageAdapter } from '../storageAdapter.js';
+import { collectionStore } from './store.js';
 import { searchEngineStore } from '../searchEngineStore.js';
 import { identifierRuleStore } from '../identifierRuleStore.js';
 import { tabAdapter } from '../tabAdapter.js';
@@ -43,7 +44,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     identifierRuleStore,
     storage: storageAdapter
   });
-  await syncCoordinator.init();
 
   // 建立生命週期長連線至 background.js，當關閉側邊欄或瀏覽器時自動觸發背景 Flush Sync
   if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.connect === 'function') {
@@ -219,6 +219,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       identifierRuleStore.load()
     ]);
     coordinator.displayMainLibrary();
+
+    await syncCoordinator.init();
 
     // 每次開啟側邊欄時，若已綁定雲端帳號則自動登入並執行 3-Way Sync
     if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.sendMessage === 'function') {

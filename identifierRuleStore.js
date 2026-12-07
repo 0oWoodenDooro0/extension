@@ -1,6 +1,6 @@
 // identifierRuleStore.js - URL 正規表達式識別碼提取引擎與規則存儲模組
 // 支援可配置的 URL 匹配模式與捕獲組正規表達式提取規則，以及跨視窗同步與備份
-import { MemoryStorageAdapter, ChromeStorageAdapter } from './sidebar/store.js';
+import { MemoryStorageAdapter, ChromeStorageAdapter } from './storageAdapter.js';
 export { MemoryStorageAdapter, ChromeStorageAdapter };
 
 let ruleIdCounter = 0;
@@ -283,7 +283,7 @@ export class IdentifierRuleStore {
 
   exportData() {
     return {
-      identifierRules: JSON.parse(JSON.stringify(this.rules))
+      identifierRules: this.rules.map(rule => ({ ...rule }))
     };
   }
 
@@ -292,7 +292,7 @@ export class IdentifierRuleStore {
       return false;
     }
 
-    this.rules = data.identifierRules;
+    this.rules = data.identifierRules.map(rule => ({ ...rule }));
     await this.persist();
     this.notify({ type: 'imported' });
     return true;

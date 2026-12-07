@@ -223,6 +223,77 @@ describe('Unified Backup Coordinator', () => {
       assert.deepStrictEqual(collectionStore.getTags(), ['ExistingTag']);
       assert.strictEqual(searchEngineStore.getEngines().length, 1);
     });
+
+    it('overwrites stores directly without calling load() beforehand and isolates imported data from payload mutations', async () => {
+      let loadCalls = 0;
+      const trackLoad = (store) => {
+        const orig = store.load.bind(store);
+        store.load = async (...args) => {
+          loadCalls++;
+          return orig(...args);
+        };
+      };
+      trackLoad(collectionStore);
+      trackLoad(searchEngineStore);
+      trackLoad(identifierRuleStore);
+
+      const payload = {
+        version: 1,
+        items: [
+          {
+            id: 'item-iso',
+            title: 'Original Title',
+            url: 'https://iso.example',
+            tags: ['TagA'],
+            actors: ['ActorA'],
+            addDate: 1000,
+            updatedAt: 1000
+          }
+        ],
+        tags: ['TagA'],
+        searchEngines: [
+          { id: 'eng-iso', title: 'Engine Original', urlTemplate: 'https://s.example?q={query}', updatedAt: 1000 }
+        ],
+        identifierRules: [
+          { id: 'rule-iso', name: 'Rule Original', urlPattern: 'iso.example', extractionRegex: '(\\d+)', enabled: true, updatedAt: 1000 }
+        ]
+      };
+
+      const result = await restoreUnifiedBackup(payload, {
+        collectionStore,
+        searchEngineStore,
+        identifierRuleStore
+      });
+
+      assert.strictEqual(result.success, true);
+      assert.strictEqual(loadCalls, 0, 'restoreUnifiedBackup must not call load() before overwriting stores');
+
+      // Mutating store items afterward must not mutate the caller payload
+      await collectionStore.saveItem({
+        id: 'item-iso',
+        title: 'Mutated Title',
+        url: 'https://iso.example',
+        tags: ['TagA', 'TagB'],
+        actors: ['ActorA', 'ActorB']
+      });
+      await searchEngineStore.saveEngine({
+        id: 'eng-iso',
+        title: 'Engine Mutated',
+        urlTemplate: 'https://s.example?q={query}'
+      });
+      await identifierRuleStore.saveRule({
+        id: 'rule-iso',
+        name: 'Rule Mutated',
+        urlPattern: 'iso.example',
+        extractionRegex: '(\\d+)'
+      });
+
+      assert.strictEqual(payload.items[0].title, 'Original Title');
+      assert.deepStrictEqual(payload.items[0].tags, ['TagA']);
+      assert.deepStrictEqual(payload.items[0].actors, ['ActorA']);
+      assert.strictEqual(payload.searchEngines[0].title, 'Engine Original');
+      assert.strictEqual(payload.identifierRules[0].name, 'Rule Original');
+    });
   });
 
   describe('exportBackupFile', () => {
